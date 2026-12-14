@@ -115,6 +115,22 @@
                 return h0 + (h1 - h0) * tz;
             }
 
+
+            function groundH(x, z) {
+                var st = T3_STEP;
+                var fx = x / st, fz = z / st;
+                var i0 = Math.floor(fx), j0 = Math.floor(fz);
+                var tx = fx - i0, tz = fz - j0;
+                var x0 = i0 * st, z0 = j0 * st;
+                var h00 = getTerrainHeight(x0, z0);
+                var h10 = getTerrainHeight(x0 + st, z0);
+                var h01 = getTerrainHeight(x0, z0 + st);
+                var h11 = getTerrainHeight(x0 + st, z0 + st);
+                var ha = h00 + (h10 - h00) * tx;
+                var hb = h01 + (h11 - h01) * tx;
+                return ha + (hb - ha) * tz;
+            }
+
             function getTerrainType(x, z) {
                 x = wrapPos(x); z = wrapPos(z);
                 if (W15t) return TERRAIN_KEYS[W15t[w15Idx(x, z)]];
@@ -165,7 +181,9 @@
                     colorGrid[o] = c[0]; colorGrid[o + 1] = c[1]; colorGrid[o + 2] = c[2];
                 }
                 for (i = 0; i < n; i++) {
-                    var nv = (noiseHash(i % GRID_RES, (i / GRID_RES) | 0) - 0.5) * 24;
+                    var cg1 = (noiseHash(i % GRID_RES, (i / GRID_RES) | 0) - 0.5) * 26;
+                    var cg2 = (noiseHash(((i % GRID_RES) >> 3) + 91, (((i / GRID_RES) | 0) >> 3) + 17) - 0.5) * 30;
+                    var nv = cg1 + cg2;
                     o = i * 3;
                     colorGrid[o] = Math.max(0, Math.min(255, colorGrid[o] + nv));
                     colorGrid[o + 1] = Math.max(0, Math.min(255, colorGrid[o + 1] + nv));
@@ -218,10 +236,24 @@
                 return '';
             }
             function getBiomeName(x, z) {
-                var edge = (fbm(x * 0.0011 + 7.7, z * 0.0011 + 3.1, 3) - 0.5) * 1400;
-                var r = biomeRegion(x, z, edge);
-                return r === 'alpine' ? '高山雪原' : r === 'jungle' ? '热带雨林'
-                    : r === 'city' ? '现代住宅' : r === 'desert' ? '荒漠戈壁' : '';
+                var t = getTerrainType(x, z);
+                var h = groundH(x, z);
+                if (t === 'snow') return '高山雪原';
+                if (t === 'mountain') return h > 120 ? '高山岩脊' : '山地';
+                if (t === 'forest') return '密林';
+                if (t === 'sand') return '荒漠戈壁';
+                if (t === 'dirt') return '荒土小径';
+                if (t === 'plateau') return '高原台地';
+                if (t === 'gravel') return '现代住宅';
+                if (t === 'asphalt') return '城市公路';
+                if (t === 'mud') return '湿地泥沼';
+                if (t === 'water') return '河流湖泊';
+                if (t === 'hill') return '丘陵草原';
+                if (t === 'grass') {
+                    var edge = (fbm(x * 0.0011 + 7.7, z * 0.0011 + 3.1, 3) - 0.5) * 1400;
+                    return biomeRegion(x, z, edge) === 'city' ? '现代住宅' : '丘陵草原';
+                }
+                return '';
             }
             function applyBiomeRegions() {
                 var idxSnow = TERRAIN_KEYS.indexOf('snow');
@@ -259,8 +291,13 @@
                         } else if (reg === 'city') {
                             if (t === idxMountain && h < 110) t = idxPlateau;
                             else if (t === idxSnow && h < 110) t = idxGrass;
-                            var rx = ((wx + 200000) % 640), rz = ((wz + 200000) % 640);
-                            if (rx < 44 || rz < 44) t = idxAsphalt;
+                            var rn1 = fbm(wx * 0.0035 + 11.3, wz * 0.0035 + 5.9, 2) - 0.5;
+                            var rn2 = fbm(wx * 0.0035 + 71.7, wz * 0.0035 + 43.1, 2) - 0.5;
+                            var rx = ((wx + rn1 * 300 + 200000) % 640), rz = ((wz + rn2 * 300 + 200000) % 640);
+                            var flatRoad = heightGrid[id] < 150 &&
+                                Math.abs(heightGrid[id] - heightGrid[id + 1]) < 7 &&
+                                Math.abs(heightGrid[id] - heightGrid[id + GRID_RES]) < 7;
+                            if ((rx < 40 || rz < 40) && flatRoad) t = idxAsphalt;
                             else if (t === idxForest || t === idxHill || t === idxSand) t = idxGrass;
                         } else if (reg === 'desert') {
                             if (t !== idxAsphalt) {
@@ -300,7 +337,8 @@
                     if (isOnMountain(x, z)) continue;
                     var terrainType = getTerrainType(x, z);
                     var allowed = (terrainType === 'forest' || terrainType === 'grass' ||
-                                   terrainType === 'hill' || terrainType === 'mud');
+                                   terrainType === 'hill' || terrainType === 'mud' ||
+                                   terrainType === 'plateau');
                     if (!allowed) continue;
                     if (terrainType !== 'forest' && Math.random() < 0.45) continue;
                     var clusterSize = terrainType === 'forest'
@@ -311,7 +349,7 @@
                         var tz = z + (Math.random() - 0.5) * 46;
                         var sp = SPECIES[Math.floor(Math.random() * SPECIES.length)];
                         trees.push({
-                            x: tx, z: tz, y: getTerrainHeight(tx, tz),
+                            x: tx, z: tz, y: groundH(tx, tz),
                             height: sp.hMin + Math.random() * (sp.hMax - sp.hMin),
                             type: sp.type,
                             w: sp.w * (0.8 + Math.random() * 0.45),
@@ -364,7 +402,7 @@
                     var st = STYLES[Math.floor(Math.random() * STYLES.length)];
                     var jc = (Math.random() - 0.5) * 30;
                     buildings.push({
-                        x: x, z: z, y: getTerrainHeight(x, z),
+                        x: x, z: z, y: groundH(x, z),
                         w: st.w[0] + Math.random() * (st.w[1] - st.w[0]),
                         d: st.d[0] + Math.random() * (st.d[1] - st.d[0]),
                         h: st.h[0] + Math.random() * (st.h[1] - st.h[0]),
@@ -398,7 +436,7 @@
                     if (isOnMountain(x, z)) continue;
 
                     billboards.push({
-                        x: x, z: z, y: getTerrainHeight(x, z),
+                        x: x, z: z, y: groundH(x, z),
                         w: 15 + Math.random() * 10,
                         h: 6 + Math.random() * 4,
                         text: texts[Math.floor(Math.random() * texts.length)],
@@ -1648,7 +1686,7 @@
 
             function init(mode) {
                 player.x = 0; player.z = 0;
-                player.y = getTerrainHeight(0, 0);
+                player.y = groundH(0, 0);
                 player.smoothY = player.y;
                 player.lastGroundY = player.y;
                 player.angle = 0; player.speed = 0;
@@ -1702,7 +1740,7 @@
                     var dz = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
                     drops.push({
                         x: dx, z: dz,
-                        y: getTerrainHeight(dx, dz),
+                        y: groundH(dx, dz),
                         level: 1 + Math.floor(Math.random() * 14),
                         collected: false
                     });
@@ -1738,7 +1776,7 @@
                 } while (isOnMountain(ox, oz) && tries < 10);
 
                 opponents.push({
-                    x: ox, z: oz, y: getTerrainHeight(ox, oz),
+                    x: ox, z: oz, y: groundH(ox, oz),
                     angle: Math.random() * Math.PI * 2,
                     speed: 0, level: lv,
                     maxSpeed: Math.min(pack.spd * (0.7 + Math.random() * 0.2), pack.spd * 0.85),
@@ -1960,7 +1998,7 @@
                 remotePlayers.set(peerId, {
                     x: (Math.random() - 0.5) * 60,
                     z: (Math.random() - 0.5) * 60,
-                    y: getTerrainHeight(0, 0),
+                    y: groundH(0, 0),
                     angle: 0, level: lv,
                     alive: true,
                     plate: sanitizePlate(plate),
@@ -2068,7 +2106,7 @@
                         if (!rateLimitOk(p)) return;
                         if (!movementOk(p, data)) return;
                         p.x = data.x; p.z = data.z; p.angle = data.angle;
-                        p.y = getTerrainHeight(data.x, data.z);
+                        p.y = groundH(data.x, data.z);
                         if (data.level) {
                             p.level = data.level;
                             p.carConfig = getCarByLevel(Math.min(15, data.level), 0);
@@ -2537,6 +2575,18 @@
                 return false;
             }
 
+            function checkSweep(x0, z0, x1, z1) {
+                var dx = x1 - x0, dz = z1 - z0;
+                var dist = Math.sqrt(dx * dx + dz * dz);
+                var steps = dist > 1 ? Math.ceil(dist / 1.2) : 1;
+                if (steps > 24) steps = 24;
+                for (var i = 1; i <= steps; i++) {
+                    var t = i / steps;
+                    if (checkCollision(x0 + dx * t, z0 + dz * t)) return true;
+                }
+                return false;
+            }
+
             function updatePlayerMovement(dt) {
                 if (!player.alive) return;
 
@@ -2570,10 +2620,10 @@
                 var fx = Math.sin(player.angle);
                 var fz = Math.cos(player.angle);
 
-                var h = getTerrainHeight(player.x, player.z);
-                var hAhead1 = getTerrainHeight(player.x + fx * 5, player.z + fz * 5);
-                var hAhead2 = getTerrainHeight(player.x + fx * 10, player.z + fz * 10);
-                var hAhead3 = getTerrainHeight(player.x + fx * 15, player.z + fz * 15);
+                var h = groundH(player.x, player.z);
+                var hAhead1 = groundH(player.x + fx * 5, player.z + fz * 5);
+                var hAhead2 = groundH(player.x + fx * 10, player.z + fz * 10);
+                var hAhead3 = groundH(player.x + fx * 15, player.z + fz * 15);
 
                 var slopeAhead = (hAhead1 + hAhead2 + hAhead3) / 3 - h;
                 slopeAhead /= 10;
@@ -2707,7 +2757,7 @@
                         player.angle += player.steerInput * turnFactor;
                     }
 
-                    var hNext = getTerrainHeight(
+                    var hNext = groundH(
                         player.x + fx * player.speed * dt * 1.25,
                         player.z + fz * player.speed * dt * 1.25
                     );
@@ -2720,10 +2770,12 @@
                     }
                 }
 
-                var newX = player.x + fx * player.speed * dt * 1.25;
-                var newZ = player.z + fz * player.speed * dt * 1.25;
+                var stepX = fx * player.speed * dt * 1.25;
+                var stepZ = fz * player.speed * dt * 1.25;
+                var newX = player.x + stepX;
+                var newZ = player.z + stepZ;
 
-                if (checkCollision(newX, newZ)) {
+                if (checkSweep(player.x, player.z, newX, newZ)) {
                     player.speed *= 0.4;
                     newX = player.x;
                     newZ = player.z;
@@ -2739,10 +2791,10 @@
                 if (!player.airborne) {
                     var wb = 2.6;
                     var tw = 1.3;
-                    var hF = getTerrainHeight(player.x + fx * wb, player.z + fz * wb);
-                    var hB = getTerrainHeight(player.x - fx * wb, player.z - fz * wb);
-                    var hL = getTerrainHeight(player.x - fz * tw, player.z + fx * tw);
-                    var hR = getTerrainHeight(player.x + fz * tw, player.z - fx * tw);
+                    var hF = groundH(player.x + fx * wb, player.z + fz * wb);
+                    var hB = groundH(player.x - fx * wb, player.z - fz * wb);
+                    var hL = groundH(player.x - fz * tw, player.z + fx * tw);
+                    var hR = groundH(player.x + fz * tw, player.z - fx * tw);
                     player.y = (hF + hB + hL + hR) * 0.25;
                     var pitchTarget = Math.atan2(hF - hB, wb * 2);
                     var rollTarget = Math.atan2(hR - hL, tw * 2) * 0.8;
@@ -2848,7 +2900,7 @@
                     document.getElementById('speed-num').textContent = '0';
                     player.x = h2h.playerLockX;
                     player.z = h2h.playerLockZ;
-                    player.y = getTerrainHeight(player.x, player.z);
+                    player.y = groundH(player.x, player.z);
                     return;
                 }
 
@@ -2896,7 +2948,7 @@
                             var ra = Math.random() * Math.PI * 2, rr = 700 + Math.random() * 600;
                             opp.x = player.x + Math.sin(ra) * rr;
                             opp.z = player.z + Math.cos(ra) * rr;
-                            opp.y = getTerrainHeight(opp.x, opp.z);
+                            opp.y = groundH(opp.x, opp.z);
                             opp.targetX = opp.x + (Math.random() - 0.5) * 400;
                             opp.targetZ = opp.z + (Math.random() - 0.5) * 400;
                         }
@@ -2911,7 +2963,7 @@
                             var inner = Math.min(1, (zone.radius - 150) / cd);
                             if (inner < 1) { nx2 += czx * (1 - inner); nz2 += czz * (1 - inner); }
                             opp.x = nx2; opp.z = nz2;
-                            opp.y = getTerrainHeight(opp.x, opp.z);
+                            opp.y = groundH(opp.x, opp.z);
                             opp.targetX = player.x;
                             opp.targetZ = player.z;
                         }
@@ -2931,7 +2983,7 @@
                             opp.angle += fdiff * 0.06;
                             opp.x += Math.sin(opp.angle) * opp.speed * dt * 1.25;
                             opp.z += Math.cos(opp.angle) * opp.speed * dt * 1.25;
-                            opp.y = getTerrainHeight(opp.x, opp.z);
+                            opp.y = groundH(opp.x, opp.z);
                         }
                         if (fdist < 8 && !finalShowdown.finished) {
                             finalShowdown.finished = true;
@@ -3028,7 +3080,7 @@
                         opp.angle += diff * 0.035;
                         opp.x += Math.sin(opp.angle) * opp.speed * dt * 1.2;
                         opp.z += Math.cos(opp.angle) * opp.speed * dt * 1.2;
-                        opp.y = getTerrainHeight(opp.x, opp.z);
+                        opp.y = groundH(opp.x, opp.z);
                     } else {
                         opp.speed *= 0.95;
                     }
@@ -3159,7 +3211,7 @@
                     opp.angle += diff * 0.05;
                     opp.x += Math.sin(opp.angle) * opp.speed * dt * 1.2;
                     opp.z += Math.cos(opp.angle) * opp.speed * dt * 1.2;
-                    opp.y = getTerrainHeight(opp.x, opp.z);
+                    opp.y = groundH(opp.x, opp.z);
                 }
 
                 if (pDist < 7) { endH2H(true); return; }
@@ -3414,7 +3466,7 @@
                     camZ += (targetZ - camZ) * kFollow;
                     var targetY = player.y + camHeightOffset + (player.airborne ? 2 : 0);
                     camY += (targetY - camY) * kFollow;
-                    var camGround = getTerrainHeight(camX, camZ) + 3.0;
+                    var camGround = groundH(camX, camZ) + 3.0;
                     if (camY < camGround) camY = camGround;
                 } else if (camView === 1) {
                     var tx1 = player.x + Math.sin(player.angle) * 1.9;
@@ -3423,7 +3475,7 @@
                     camX += (tx1 - camX) * kRigid;
                     camZ += (tz1 - camZ) * kRigid;
                     camY += (ty1 - camY) * kRigid;
-                    var g1 = getTerrainHeight(camX, camZ) + 1.2;
+                    var g1 = groundH(camX, camZ) + 1.2;
                     if (camY < g1) camY = g1;
                 } else {
                     var tx2 = player.x + Math.sin(player.angle) * 0.15;
@@ -3432,7 +3484,7 @@
                     camX += (tx2 - camX) * kRigid;
                     camZ += (tz2 - camZ) * kRigid;
                     camY += (ty2 - camY) * kRigid;
-                    var g2 = getTerrainHeight(camX, camZ) + 1.05;
+                    var g2 = groundH(camX, camZ) + 1.05;
                     if (camY < g2) camY = g2;
                 }
             }
@@ -3449,7 +3501,7 @@
             function worldToScreen(wx, wz, wy) {
                 var dx = wrapDelta(wx - camX);
                 var dz = wrapDelta(wz - camZ);
-                if (wy === undefined) wy = getTerrainHeight(wx, wz);
+                if (wy === undefined) wy = groundH(wx, wz);
                 if (three3dReady && threeCamera) {
                     _v3.set(camX + dx, wy, camZ + dz);
                     _v3.applyMatrix4(threeCamera.matrixWorldInverse);
@@ -3720,7 +3772,7 @@
                     if (_nwp) {
                         var _wdx = wrapDelta(_nwp.x - player.x), _wdz = wrapDelta(_nwp.z - player.z);
                         var _wdist = Math.sqrt(_wdx * _wdx + _wdz * _wdz);
-                        var _swp = worldToScreen(_nwp.x, _nwp.z, getTerrainHeight(_nwp.x, _nwp.z) + 8);
+                        var _swp = worldToScreen(_nwp.x, _nwp.z, groundH(_nwp.x, _nwp.z) + 8);
                         var _mg = 70;
                         var _onScr = _swp && _swp.dist < VIEW_DIST * 2 &&
                             _swp.x > _mg && _swp.x < W - _mg && _swp.y > _mg && _swp.y < H - _mg;
@@ -3952,7 +4004,7 @@
                     var aoK = _w17[0];
                     diff *= _w17[1];
                     var shade = ((0.45 * aoK + 0.75 * diff) * lightMul + 0.15 * aoK) * 1.22;
-                    var hcC = getTerrainHeight(wx2 + cellSize / 2, wz2 + cellSize / 2);
+                    var hcC = groundH(wx2 + cellSize / 2, wz2 + cellSize / 2);
                     var rk = 1 - ((hA + hB + hC + hD) * 0.25 - hcC) * 0.02;
                     if (rk < 0.86) rk = 0.86; else if (rk > 1.14) rk = 1.14;
                     shade *= rk;
@@ -4242,7 +4294,7 @@
                 for (var i = 0; i < 4; i++) {
                     var wx = b.x + offs[i][0] * ca - offs[i][1] * sa;
                     var wz = b.z + offs[i][0] * sa + offs[i][1] * ca;
-                    var pb = worldToScreen(wx, wz, getTerrainHeight(wx, wz));
+                    var pb = worldToScreen(wx, wz, groundH(wx, wz));
                     var pt = worldToScreen(wx, wz, topY);
                     if (!pb || !pt) return;
                     pts.push({ b: pb, t: pt, wx: wx, wz: wz });
@@ -4807,7 +4859,7 @@
                 var h = 115 * config.bodyL / 4 * scale;
 
                 var suspY = player.suspension * h * 0.06;
-                var airY = player.airborne ? (player.y - getTerrainHeight(player.x, player.z)) * 2 : 0;
+                var airY = player.airborne ? (player.y - groundH(player.x, player.z)) * 2 : 0;
                 if (airY > 40) airY = 40;
 
                 ctx.save();
@@ -5228,17 +5280,22 @@
 
             function drawSpeedLines() {
                 var intensity = (player.speed - player.maxSpeed * 0.5) / (player.maxSpeed * 0.5);
-                var count = Math.floor(intensity * 20);
-                ctx.strokeStyle = 'rgba(255, 255, 255, ' + (intensity * 0.35) + ')';
-                ctx.lineWidth = 1.5;
+                if (intensity <= 0) return;
+                var cxp = W * 0.5, cyp = H * 0.44;
+                var reach = Math.max(W, H) * 0.5;
+                var count = Math.floor(intensity * 14);
+                ctx.lineCap = 'round';
+                ctx.lineWidth = 1 + intensity;
                 for (var i = 0; i < count; i++) {
-                    var side = Math.random() > 0.5 ? 1 : -1;
-                    var startX = W / 2 + side * (60 + Math.random() * (W / 2 - 80));
-                    var startY = HORIZON_Y + Math.random() * (H - HORIZON_Y);
-                    var len = 40 + Math.random() * 100;
+                    var ang = Math.random() * Math.PI * 2;
+                    var ca = Math.cos(ang), sa = Math.sin(ang);
+                    var r0 = reach * (0.34 + Math.random() * 0.4);
+                    var x1 = cxp + ca * r0, y1 = cyp + sa * r0;
+                    var len = (18 + Math.random() * 46) * intensity;
+                    ctx.strokeStyle = 'rgba(255,255,255,' + (intensity * 0.14).toFixed(3) + ')';
                     ctx.beginPath();
-                    ctx.moveTo(startX, startY);
-                    ctx.lineTo(startX - side * len * 0.4, startY + len);
+                    ctx.moveTo(x1, y1);
+                    ctx.lineTo(x1 + ca * len, y1 + sa * len);
                     ctx.stroke();
                 }
             }
@@ -5279,6 +5336,8 @@
                 for (var ti = 0; ti < TERRAIN_KEYS.length; ti++) {
                     cols[ti] = parseRGB(TERRAIN[TERRAIN_KEYS[ti]].color);
                 }
+                cols[TERRAIN_IDX.asphalt] = [138, 132, 122];
+                cols[TERRAIN_IDX.water] = [58, 132, 176];
                 var GR = GRID_RES, GRm = GR - 1;
                 var span = WORLD_SIZE * 2;
                 for (var py = 0; py < BH; py++) {
@@ -5291,7 +5350,8 @@
                         var fx = Math.floor((wx / span + 0.5) * GR);
                         if (fx < 0) fx = 0; if (fx > GRm) fx = GRm;
                         var fxC = fx < GRm ? fx + 1 : fx;
-                        var col = cols[terrainGrid[row + fx]];
+                        var w15i = W15t ? w15Idx(wx, wz) : -1;
+                        var col = cols[w15i >= 0 ? W15t[w15i] : terrainGrid[row + fx]];
                         var h = heightGrid[row + fx];
                         var hx = heightGrid[row + fxC];
                         var hz = heightGrid[rowN + fx];
@@ -6847,29 +6907,9 @@
                     var blend = D.blend, alphaOp = D.alphaOp, alphaTest = D.alphaTest;
                     var zwrite = D.zwrite;
                     var texU32 = tex ? tex.u32 : null, tw = tex ? tex.w : 0, th = tex ? tex.h : 0;
+                    var tw0 = tw, th0 = th, mipN = tex ? tex.mips.length : 0;
                     var repX = D.repX, repY = D.repY, offX = D.offX, offY = D.offY;
                     var wrapS = D.wrapS, wrapT = D.wrapT, flipY = D.flipY;
-                    if (tex && tex.mips.length > 1) {
-                        var iw0 = iwA * x + iwB * y + iwC;
-                        if (iw0 > 1e-7) {
-                            var u0w = uwA * x + uwB * y + uwC, v0w = vwA * x + vwB * y + vwC;
-                            var invW = 1 / (iw0 * iw0);
-                            var gU = Math.abs((uwA * iw0 - u0w * iwA) * invW);
-                            var gU2 = Math.abs((uwB * iw0 - u0w * iwB) * invW);
-                            if (gU2 > gU) gU = gU2;
-                            var gV = Math.abs((vwA * iw0 - v0w * iwA) * invW);
-                            var gV2 = Math.abs((vwB * iw0 - v0w * iwB) * invW);
-                            if (gV2 > gV) gV = gV2;
-                            gU *= repX * tw; gV *= repY * th;
-                            var gLod = gU > gV ? gU : gV;
-                            if (gLod > 1) {
-                                var lod = Math.floor(Math.log(gLod) * 1.4426950408889634 + 0.2);
-                                if (lod > tex.mips.length - 1) lod = tex.mips.length - 1;
-                                var tmip = tex.mips[lod];
-                                texU32 = tmip.u32; tw = tmip.w; th = tmip.h;
-                            }
-                        }
-                    }
                     var rowIdx = iy0 * rw;
                     var zv = zA * x + zB * y + zC, rv = rA * x + rB * y + rC, gv = gA * x + gB * y + gC, bv = bA * x + bB * y + bC;
                     var l0 = a0 * x + b0 * y + c0, l1 = a1 * x + b1 * y + c1;
@@ -6904,6 +6944,30 @@
                             if (bn > 65536) bn = 65536; else if (bn < -65536) bn = -65536;
                             bn = bn | 0;
                             if (md2 > 0) { if (bn > xs) xs = bn; } else if (bn < xe) xe = bn;
+                        }
+                        if (mipN > 1 && xs <= xe) {
+                            var xm = (xs + xe) * 0.5 + 0.5;
+                            var iw0 = iwA * xm + iwB * yc + iwC;
+                            if (iw0 > 1e-7) {
+                                var u0w = uwA * xm + uwB * yc + uwC, v0w = vwA * xm + vwB * yc + vwC;
+                                var invW = 1 / (iw0 * iw0);
+                                var gU = Math.abs((uwA * iw0 - u0w * iwA) * invW);
+                                var gU2 = Math.abs((uwB * iw0 - u0w * iwB) * invW);
+                                if (gU2 > gU) gU = gU2;
+                                var gV = Math.abs((vwA * iw0 - v0w * iwA) * invW);
+                                var gV2 = Math.abs((vwB * iw0 - v0w * iwB) * invW);
+                                if (gV2 > gV) gV = gV2;
+                                gU *= repX * tw0; gV *= repY * th0;
+                                var gLod = gU > gV ? gU : gV;
+                                if (gLod > 1) {
+                                    var lod = Math.floor(Math.log(gLod) * 1.4426950408889634 - 0.25);
+                                    if (lod < 0) lod = 0; else if (lod > mipN - 1) lod = mipN - 1;
+                                    var tmip = tex.mips[lod];
+                                    texU32 = tmip.u32; tw = tmip.w; th = tmip.h;
+                                } else {
+                                    texU32 = tex.u32; tw = tw0; th = th0;
+                                }
+                            }
                         }
                         if (xs <= xe) {
                         var dxs = xs - ix0;
@@ -7802,7 +7866,7 @@
                 if (gameMode === 'eliminator' && zone.active) {
                     var zcx = camX + wrapDelta(zone.cx - camX);
                     var zcz = camZ + wrapDelta(zone.cz - camZ);
-                    var zy = getTerrainHeight(zcx, zcz);
+                    var zy = groundH(zcx, zcz);
                     T3.zoneRing.visible = true;
                     T3.zoneRing.position.set(zcx, zy + 1.2, zcz);
                     T3.zoneRing.scale.set(zone.radius, 1, zone.radius);

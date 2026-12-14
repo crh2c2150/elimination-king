@@ -68,6 +68,6 @@ python3 build.py
 
 ```bash
 python3 build.py
-# 合并完成：52.28 MB，MD5 = 5c8ecd98bf24707a180b813ca9253079
+# 合并完成：52.29 MB，MD5 = 66bf18dc97903dca2c9c4d34c3c4bf44
 # 校验通过 ✓ 已生成 淘汰之王.html（可直接双击游玩）
 ```

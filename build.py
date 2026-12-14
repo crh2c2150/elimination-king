@@ -5,7 +5,7 @@ import hashlib
 import os
 import sys
 
-EXPECT_MD5 = "5c8ecd98bf24707a180b813ca9253079"
+EXPECT_MD5 = "66bf18dc97903dca2c9c4d34c3c4bf44"
 OUT = "淘汰之王.html"
 
 SEGMENTS = [
@@ -36,9 +36,20 @@ SEGMENTS = [
 ]
 
 
+def update_expect(digest):
+    path = os.path.abspath(__file__)
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    start = text.index('EXPECT_MD5 = "') + len('EXPECT_MD5 = "')
+    end = text.index('"', start)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text[:start] + digest + text[end:])
+
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     os.chdir(here)
+    do_update = "--update" in sys.argv
 
     missing = [p for p in SEGMENTS if not os.path.isfile(p)]
     if missing:
@@ -63,10 +74,15 @@ def main():
 
     digest = h.hexdigest()
     print("合并完成：%.2f MB，MD5 = %s" % (total / 1e6, digest))
+    if do_update:
+        update_expect(digest)
+        os.replace(tmp, OUT)
+        print("已更新 EXPECT_MD5 并生成 %s" % OUT)
+        return 0
     if digest != EXPECT_MD5:
         os.remove(tmp)
         print("校验失败 ✗ 分片与预期不一致，请确认是否改动过 src/ 或 assets/。")
-        print("若改动是刻意为之，请把 EXPECT_MD5 更新为上面的新 MD5。")
+        print("若改动是刻意为之，请运行 python3 build.py --update 更新校验值。")
         return 2
 
     os.replace(tmp, OUT)

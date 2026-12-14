@@ -392,28 +392,27 @@
 
             function drawSkidMarks() {
                 if (!skidMarks.length) return;
+                ctx.lineCap = 'round';
+                ctx.strokeStyle = 'rgba(30,26,22,1)';
                 for (var i = 0; i < skidMarks.length; i++) {
                     var m = skidMarks[i];
-                    var s = worldToScreen(m.x, m.z, m.y);
-                    if (!s || s.dist > VIEW_DIST) continue;
-                    var a = m.life * 0.30;
-                    if (a < 0.03) continue;
-                    var w = Math.max(0.8, s.scale * 0.30);
-                    var rot = m.a - player.angle;
-                    var cs = Math.cos(rot), sn = Math.sin(rot);
-                    var len = s.scale * 1.5;
-                    ctx.strokeStyle = 'rgba(28,25,22,' + a.toFixed(3) + ')';
-                    ctx.lineWidth = w;
-                    ctx.lineCap = 'round';
-                    for (var side = -1; side <= 1; side += 2) {
-                        var ox = side * s.scale * 0.60;
-                        var x1 = s.x + ox * cs - (-len / 2) * sn;
-                        var y1 = s.y + ox * sn + (-len / 2) * cs;
-                        var x2 = s.x + ox * cs - (len / 2) * sn;
-                        var y2 = s.y + ox * sn + (len / 2) * cs;
-                        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-                    }
+                    var a = m.life;
+                    if (a < 0.05) continue;
+                    var dx = Math.sin(m.a), dz = Math.cos(m.a);
+                    var hx = dx * 1.1, hz = dz * 1.1;
+                    var gy = groundH(m.x, m.z);
+                    var s1 = worldToScreen(m.x - hx, m.z - hz, gy);
+                    if (!s1 || s1.dist > VIEW_DIST) continue;
+                    var s2 = worldToScreen(m.x + hx, m.z + hz, gy);
+                    if (!s2) continue;
+                    ctx.globalAlpha = a * 0.40;
+                    ctx.lineWidth = Math.max(0.9, s1.scale * 0.34);
+                    ctx.beginPath();
+                    ctx.moveTo(s1.x, s1.y);
+                    ctx.lineTo(s2.x, s2.y);
+                    ctx.stroke();
                 }
+                ctx.globalAlpha = 1;
             }
 
             
