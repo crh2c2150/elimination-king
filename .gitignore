@@ -1,0 +1,5 @@
+*.tmp
+淘汰之王.html.tmp
+.DS_Store
+__pycache__/
+*.pyc

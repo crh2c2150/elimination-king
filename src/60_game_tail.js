@@ -1,0 +1,7866 @@
+
+                function w15decode(s, U, w) {
+                    var b = atob(s), n = b.length, i = 0, cnt = 0, t;
+                    while (i < n) {
+                        t = b.charCodeAt(i++);
+                        if (t & 128) {
+                            if (t === 255) { cnt += (b.charCodeAt(i) << 16) | (b.charCodeAt(i + 1) << 8) | b.charCodeAt(i + 2); i += 3; }
+                            else cnt += (t & 127) + 2;
+                            i += w;
+                        } else { cnt += t + 1; i += (t + 1) * w; }
+                    }
+                    var u = new U(cnt), j = 0;
+                    i = 0;
+                    while (i < n) {
+                        t = b.charCodeAt(i++);
+                        if (t & 128) {
+                            var c;
+                            if (t === 255) { c = (b.charCodeAt(i) << 16) | (b.charCodeAt(i + 1) << 8) | b.charCodeAt(i + 2); i += 3; }
+                            else c = (t & 127) + 2;
+                            var v = w === 1 ? b.charCodeAt(i) : (b.charCodeAt(i) | (b.charCodeAt(i + 1) << 8));
+                            i += w;
+                            while (c-- > 0) u[j++] = v;
+                        } else {
+                            var c2 = t + 1;
+                            while (c2-- > 0) {
+                                u[j++] = w === 1 ? b.charCodeAt(i) : (b.charCodeAt(i) | (b.charCodeAt(i + 1) << 8));
+                                i += w;
+                            }
+                        }
+                    }
+                    return u;
+                }
+                function w15parse() {
+                    if (W15h) return;
+                    W15h = w15decode(W15_H, Uint16Array, 2); W15t = w15decode(W15_T, Uint8Array, 1); W15r = w15decode(W15_R, Uint16Array, 2);
+                    W15d = w15decode(W15_D, Uint16Array, 2); W15m = w15decode(W15_M, Uint8Array, 1); W15k = w15decode(W15_K, Uint8Array, 1);
+                    W17hz = w15decode(W17_HZ, Uint16Array, 2);
+                    W15_H = W15_T = W15_R = W15_D = W15_M = W15_K = '';
+                    W17_HZ = '';
+                }
+                w15parse();
+                function w15Idx(x, z) {
+                    var fx = (x / (WORLD_SIZE * 2) + 0.5) * W15_N;
+                    var fz = (z / (WORLD_SIZE * 2) + 0.5) * W15_N;
+                    if (!(fx >= 0)) fx = 0; else if (fx >= W15_N) fx = W15_N - 1;
+                    if (!(fz >= 0)) fz = 0; else if (fz >= W15_N) fz = W15_N - 1;
+                    return (fz | 0) * W15_N + (fx | 0);
+                }
+                var _w17 = [1, 1];
+                var _w17cos = null;
+                function w17Plane(d, x0, z0, tx, tz) {
+                    var n = W17_N, b = d * n;
+                    var a = W17hz[(b + z0) * n + x0], c = W17hz[(b + z0) * n + x0 + 1];
+                    var e = W17hz[(b + z0 + 1) * n + x0], f = W17hz[(b + z0 + 1) * n + x0 + 1];
+                    var u = a + (c - a) * tx, v = e + (f - e) * tx;
+                    return u + (v - u) * tz;
+                }
+                function w17Sample(x, z, out) {
+                    out[0] = 1; out[1] = 1;
+                    if (!W17hz) return;
+                    if (!_w17cos) {
+                        _w17cos = new Float32Array(1000);
+                        for (var q = 0; q < 1000; q++) _w17cos[q] = Math.cos(q * 0.1 * Math.PI / 180);
+                    }
+                    var n = W17_N, s = WORLD_SIZE * 2;
+                    var fx = (x / s + 0.5) * n, fz = (z / s + 0.5) * n;
+                    if (!(fx >= 0)) fx = 0; else if (fx >= n - 1) fx = n - 1 - 1e-6;
+                    if (!(fz >= 0)) fz = 0; else if (fz >= n - 1) fz = n - 1 - 1e-6;
+                    var x0 = fx | 0, z0 = fz | 0, tx = fx - x0, tz = fz - z0;
+                    var ao = 0;
+                    for (var d = 0; d < 8; d++) ao += _w17cos[w17Plane(d, x0, z0, tx, tz) | 0];
+                    ao *= 0.125;
+                    var rel = (ao - 0.981) * 54.05;
+                    if (!(rel >= 0)) rel = 0; else if (rel > 1) rel = 1;
+                    out[0] = 0.70 + 0.32 * rel;
+                    var hx = sunDir.x, hz = sunDir.z;
+                    var hl = Math.sqrt(hx * hx + hz * hz);
+                    if (hl < 1e-5) hl = 1;
+                    var p = Math.atan2(hz / hl, hx / hl) / (Math.PI / 4);
+                    var i0 = Math.floor(p), fr = p - i0;
+                    i0 = ((i0 % 8) + 8) % 8;
+                    var t0v = w17Plane(i0, x0, z0, tx, tz);
+                    var th = t0v + (w17Plane((i0 + 1) % 8, x0, z0, tx, tz) - t0v) * fr;
+                    var elev = Math.atan2(sunDir.y, hl) * 180 / Math.PI;
+                    var sh = (elev * 0.6 - th * 0.1) / 8;
+                    out[1] = sh < 0 ? 0 : (sh > 1 ? 1 : sh);
+                }
+
+                function getTerrainHeight(x, z) {
+                x = wrapPos(x); z = wrapPos(z);
+                if (W15h) {
+                    var _fx = (x / (WORLD_SIZE * 2) + 0.5) * W15_N;
+                    var _fz = (z / (WORLD_SIZE * 2) + 0.5) * W15_N;
+                    if (!(_fx >= 0)) _fx = 0; else if (_fx >= W15_N - 1) _fx = W15_N - 1 - 1e-6;
+                    if (!(_fz >= 0)) _fz = 0; else if (_fz >= W15_N - 1) _fz = W15_N - 1 - 1e-6;
+                    var _x0 = _fx | 0, _z0 = _fz | 0, _tx = _fx - _x0, _tz = _fz - _z0, _s = W15_N;
+                    var _a = W15h[_z0 * _s + _x0], _b = W15h[_z0 * _s + _x0 + 1];
+                    var _c = W15h[(_z0 + 1) * _s + _x0], _e = W15h[(_z0 + 1) * _s + _x0 + 1];
+                    var _u = _a + (_b - _a) * _tx, _v = _c + (_e - _c) * _tx;
+                    return (_u + (_v - _u) * _tz) * 0.1;
+                }
+                var fx = (x / (WORLD_SIZE * 2) + 0.5) * (GRID_RES - 1);
+                var fz = (z / (WORLD_SIZE * 2) + 0.5) * (GRID_RES - 1);
+                if (fx < 0 || fx >= GRID_RES - 1 || fz < 0 || fz >= GRID_RES - 1) return 0;
+                var x0 = Math.floor(fx);
+                var z0 = Math.floor(fz);
+                var tx = fx - x0;
+                var tz = fz - z0;
+                var h00 = heightGrid[z0 * GRID_RES + x0];
+                var h10 = heightGrid[z0 * GRID_RES + x0 + 1];
+                var h01 = heightGrid[(z0 + 1) * GRID_RES + x0];
+                var h11 = heightGrid[(z0 + 1) * GRID_RES + x0 + 1];
+                var h0 = h00 + (h10 - h00) * tx;
+                var h1 = h01 + (h11 - h01) * tx;
+                return h0 + (h1 - h0) * tz;
+            }
+
+            function getTerrainType(x, z) {
+                x = wrapPos(x); z = wrapPos(z);
+                if (W15t) return TERRAIN_KEYS[W15t[w15Idx(x, z)]];
+                var fx = Math.floor((x / (WORLD_SIZE * 2) + 0.5) * GRID_RES);
+                var fz = Math.floor((z / (WORLD_SIZE * 2) + 0.5) * GRID_RES);
+                if (fx < 0) fx = 0; if (fx >= GRID_RES) fx = GRID_RES - 1;
+                if (fz < 0) fz = 0; if (fz >= GRID_RES) fz = GRID_RES - 1;
+                return TERRAIN_KEYS[terrainGrid[fz * GRID_RES + fx]];
+            }
+
+            function getTerrainInfo(x, z) {
+                var type = getTerrainType(x, z);
+                return TERRAIN[type] || TERRAIN.grass;
+            }
+
+            function smoothHeightGrid() {
+                var n = GRID_RES * GRID_RES;
+                var tmp = new Float32Array(n);
+                var wgt = [1, 2, 1, 2, 4, 2, 1, 2, 1];
+                for (var y = 0; y < GRID_RES; y++) {
+                    for (var x = 0; x < GRID_RES; x++) {
+                        var sum = 0, wsum = 0, wi = 0;
+                        for (var dy = -1; dy <= 1; dy++) {
+                            var yy = y + dy;
+                            if (yy < 0 || yy >= GRID_RES) { wi += 3; continue; }
+                            for (var dx = -1; dx <= 1; dx++) {
+                                var xx = x + dx;
+                                var ww = wgt[wi++];
+                                if (xx < 0 || xx >= GRID_RES) continue;
+                                sum += heightGrid[yy * GRID_RES + xx] * ww;
+                                wsum += ww;
+                            }
+                        }
+                        tmp[y * GRID_RES + x] = wsum ? sum / wsum : heightGrid[y * GRID_RES + x];
+                    }
+                }
+                heightGrid.set(tmp);
+            }
+
+            var colorGrid = null;
+            function buildTerrainColorGrid() {
+                var n = GRID_RES * GRID_RES;
+                colorGrid = new Uint8Array(n * 3);
+                var i, o, c;
+                for (i = 0; i < n; i++) {
+                    c = parseRGB(TERRAIN[TERRAIN_KEYS[terrainGrid[i]]].color);
+                    o = i * 3;
+                    colorGrid[o] = c[0]; colorGrid[o + 1] = c[1]; colorGrid[o + 2] = c[2];
+                }
+                for (i = 0; i < n; i++) {
+                    var nv = (noiseHash(i % GRID_RES, (i / GRID_RES) | 0) - 0.5) * 24;
+                    o = i * 3;
+                    colorGrid[o] = Math.max(0, Math.min(255, colorGrid[o] + nv));
+                    colorGrid[o + 1] = Math.max(0, Math.min(255, colorGrid[o + 1] + nv));
+                    colorGrid[o + 2] = Math.max(0, Math.min(255, colorGrid[o + 2] + nv * 0.9));
+                }
+            }
+            function getTerrainColor(x, z) {
+                if (!colorGrid) return parseRGB(TERRAIN[getTerrainType(x, z)].color);
+                var fx = Math.floor((x / (WORLD_SIZE * 2) + 0.5) * GRID_RES);
+                var fz = Math.floor((z / (WORLD_SIZE * 2) + 0.5) * GRID_RES);
+                if (fx < 0) fx = 0; if (fx >= GRID_RES) fx = GRID_RES - 1;
+                if (fz < 0) fz = 0; if (fz >= GRID_RES) fz = GRID_RES - 1;
+                var o = (fz * GRID_RES + fx) * 3;
+                return [colorGrid[o], colorGrid[o + 1], colorGrid[o + 2]];
+            }
+
+            function isOnMountain(x, z) {
+                for (var i = 0; i < mountains.length; i++) {
+                    var m = mountains[i];
+                    var dx = x - m.x;
+                    var dz = z - m.z;
+                    if (Math.sqrt(dx * dx + dz * dz) < m.radius * 0.95) return true;
+                }
+                return false;
+            }
+
+            function isOnRoad(x, z) {
+                var distFromCenter = Math.sqrt(x * x + z * z);
+                if (distFromCenter < WORLD_SIZE * 0.12) return true;
+                for (var mi = 0; mi < mountains.length; mi++) {
+                    var mt = mountains[mi];
+                    var mdx = x - mt.x;
+                    var mdz = z - mt.z;
+                    var mdist = Math.sqrt(mdx * mdx + mdz * mdz);
+                    if (mdist < mt.radius && mdist > 40) {
+                        for (var r = 0; r < 6; r++) {
+                            var ringRadius = mt.radius * (0.18 + r * 0.14);
+                            if (Math.abs(mdist - ringRadius) < 30) return true;
+                        }
+                    }
+                }
+                return W15d ? W15d[w15Idx(x, z)] === 0 : getTerrainType(x, z) === 'asphalt';
+            }
+
+            function biomeRegion(wx, wz, edge) {
+                if (wx + edge > 1400 && wz - edge < -1400) return 'alpine';
+                if (wx - edge > 1400 && wz + edge > 1400) return 'jungle';
+                if (wx + edge < -1400 && wz + edge > 1400) return 'city';
+                if (wx - edge < -1400 && wz - edge < -1400) return 'desert';
+                return '';
+            }
+            function getBiomeName(x, z) {
+                var edge = (fbm(x * 0.0011 + 7.7, z * 0.0011 + 3.1, 3) - 0.5) * 1400;
+                var r = biomeRegion(x, z, edge);
+                return r === 'alpine' ? '高山雪原' : r === 'jungle' ? '热带雨林'
+                    : r === 'city' ? '现代住宅' : r === 'desert' ? '荒漠戈壁' : '';
+            }
+            function applyBiomeRegions() {
+                var idxSnow = TERRAIN_KEYS.indexOf('snow');
+                var idxMountain = TERRAIN_KEYS.indexOf('mountain');
+                var idxForest = TERRAIN_KEYS.indexOf('forest');
+                var idxMud = TERRAIN_KEYS.indexOf('mud');
+                var idxGrass = TERRAIN_KEYS.indexOf('grass');
+                var idxPlateau = TERRAIN_KEYS.indexOf('plateau');
+                var idxAsphalt = TERRAIN_KEYS.indexOf('asphalt');
+                var idxSand = TERRAIN_KEYS.indexOf('sand');
+                var idxDirt = TERRAIN_KEYS.indexOf('dirt');
+                var idxHill = TERRAIN_KEYS.indexOf('hill');
+                for (var gy = 0; gy < GRID_RES; gy++) {
+                    for (var gx = 0; gx < GRID_RES; gx++) {
+                        var id = gy * GRID_RES + gx;
+                        var t = terrainGrid[id];
+                        if (t === TERRAIN_IDX.water) continue;
+                        var wx = (gx / GRID_RES - 0.5) * WORLD_SIZE * 2;
+                        var wz = (gy / GRID_RES - 0.5) * WORLD_SIZE * 2;
+                        var edge = (fbm(wx * 0.0011 + 7.7, wz * 0.0011 + 3.1, 3) - 0.5) * 1400;
+                        var h = heightGrid[id];
+                        var reg = biomeRegion(wx, wz, edge);
+                        if (reg === 'alpine') {
+                            if (t !== idxAsphalt) {
+                                if (h > 150) t = idxSnow;
+                                else if (h > 62) t = idxMountain;
+                                else if (t === idxPlateau || t === idxSand) t = idxGrass;
+                            }
+                        } else if (reg === 'jungle') {
+                            if (t !== idxAsphalt) {
+                                if (t === idxSand || t === idxSnow || t === idxMountain) t = idxForest;
+                                else if (t === idxPlateau || t === idxHill) t = idxGrass;
+                                else if (t === idxGrass) t = edge > -260 ? idxForest : idxMud;
+                            }
+                        } else if (reg === 'city') {
+                            if (t === idxMountain && h < 110) t = idxPlateau;
+                            else if (t === idxSnow && h < 110) t = idxGrass;
+                            var rx = ((wx + 200000) % 640), rz = ((wz + 200000) % 640);
+                            if (rx < 44 || rz < 44) t = idxAsphalt;
+                            else if (t === idxForest || t === idxHill || t === idxSand) t = idxGrass;
+                        } else if (reg === 'desert') {
+                            if (t !== idxAsphalt) {
+                                if (t === idxForest || t === idxSnow) t = idxSand;
+                                else if (t === idxGrass || t === idxHill) t = edge > 0 ? idxSand : idxDirt;
+                                else if (t === idxPlateau) t = idxDirt;
+                            }
+                        }
+                        terrainGrid[id] = t;
+                    }
+                }
+            }
+
+            function generateTrees() {
+                trees = [];
+                var attempts = 0;
+                var maxAttempts = TREE_COUNT * 6;
+                var SPECIES = [
+                    { type: 'pine',   color: '#1a3a1a', color2: '#255025', hMin: 14, hMax: 30, w: 0.55 },
+                    { type: 'pine',   color: '#14301c', color2: '#1e4428', hMin: 18, hMax: 36, w: 0.48 },
+                    { type: 'oak',    color: '#2a4a2a', color2: '#3d6634', hMin: 10, hMax: 20, w: 0.85 },
+                    { type: 'oak',    color: '#3a5a24', color2: '#4f7a30', hMin: 8,  hMax: 16, w: 1.0 },
+                    { type: 'maple',  color: '#4a6a20', color2: '#6a8a30', hMin: 11, hMax: 22, w: 0.9 },
+                    { type: 'maple',  color: '#6a7a24', color2: '#8a9a34', hMin: 9,  hMax: 18, w: 0.95 },
+                    { type: 'willow', color: '#3a6a4a', color2: '#4f8a5a', hMin: 10, hMax: 19, w: 1.1 },
+                    { type: 'palm',   color: '#2a6a3a', color2: '#3a8a4a', hMin: 12, hMax: 24, w: 0.7 },
+                    { type: 'birch',  color: '#5a7a3a', color2: '#7a9a4a', hMin: 13, hMax: 26, w: 0.5 },
+                    { type: 'bush',   color: '#2a4a26', color2: '#3a5f30', hMin: 4,  hMax: 8,  w: 1.2 }
+                ];
+                while (trees.length < TREE_COUNT && attempts < maxAttempts) {
+                    attempts++;
+                    var x = (Math.random() - 0.5) * WORLD_SIZE * 1.8;
+                    var z = (Math.random() - 0.5) * WORLD_SIZE * 1.8;
+                    var distFromCenter = Math.sqrt(x * x + z * z);
+                    if (distFromCenter < WORLD_SIZE * 0.14) continue;
+                    if (isOnRoad(x, z)) continue;
+                    if (isOnMountain(x, z)) continue;
+                    var terrainType = getTerrainType(x, z);
+                    var allowed = (terrainType === 'forest' || terrainType === 'grass' ||
+                                   terrainType === 'hill' || terrainType === 'mud');
+                    if (!allowed) continue;
+                    if (terrainType !== 'forest' && Math.random() < 0.45) continue;
+                    var clusterSize = terrainType === 'forest'
+                        ? 3 + Math.floor(Math.random() * 5)
+                        : 1 + Math.floor(Math.random() * 3);
+                    for (var c = 0; c < clusterSize; c++) {
+                        var tx = x + (Math.random() - 0.5) * 46;
+                        var tz = z + (Math.random() - 0.5) * 46;
+                        var sp = SPECIES[Math.floor(Math.random() * SPECIES.length)];
+                        trees.push({
+                            x: tx, z: tz, y: getTerrainHeight(tx, tz),
+                            height: sp.hMin + Math.random() * (sp.hMax - sp.hMin),
+                            type: sp.type,
+                            w: sp.w * (0.8 + Math.random() * 0.45),
+                            seed: Math.random() * 1000,
+                            color: Math.random() < 0.7 ? sp.color : sp.color2
+                        });
+                        if (trees.length >= TREE_COUNT) break;
+                    }
+                }
+            }
+
+            function generateBuildings() {
+                buildings = [];
+                var attempts = 0;
+                var maxAttempts = BUILDING_COUNT * 6;
+                var STYLES = [
+                    { style: 'modern',  color: '#5a6a7a', roof: '#2a3a4a', w: [14, 26], d: [14, 26], h: [30, 70], tex: 'concrete' },
+                    { style: 'modern',  color: '#7a8a9a', roof: '#3a4a5a', w: [12, 22], d: [12, 22], h: [40, 90], tex: 'stucco' },
+                    { style: 'classic', color: '#8a6a4a', roof: '#5a3a2a', w: [16, 30], d: [14, 26], h: [16, 34], tex: 'brick' },
+                    { style: 'classic', color: '#9a8a6a', roof: '#6a4a3a', w: [16, 32], d: [14, 28], h: [14, 30], tex: 'plaster' },
+                    { style: 'house',   color: '#b08a5a', roof: '#8a3a2a', w: [12, 20], d: [10, 18], h: [8, 15],  tex: 'wood' },
+                    { style: 'house',   color: '#c4a882', roof: '#7a4a3a', w: [11, 18], d: [10, 16], h: [7, 13],  tex: 'stucco' },
+                    { style: 'warehouse', color: '#6a7a8a', roof: '#4a5a6a', w: [30, 55], d: [22, 40], h: [10, 18], tex: 'concrete' },
+                    { style: 'brick',   color: '#7a4a3a', roof: '#4a2a22', w: [14, 24], d: [12, 22], h: [18, 40], tex: 'brick' },
+                    { style: 'villa',   color: '#d8c8a8', roof: '#9a5a3a', w: [16, 26], d: [14, 24], h: [9, 16],  tex: 'plaster' },
+                    { style: 'modern',  color: '#4a5a6e', roof: '#233040', w: [16, 30], d: [14, 26], h: [45, 95], tex: 'glass_facade' },
+                    { style: 'modern',  color: '#3a4250', roof: '#1e2430', w: [14, 26], d: [12, 24], h: [30, 70], tex: 'neon_signwall' },
+                    { style: 'warehouse', color: '#7a8490', roof: '#4a525c', w: [30, 55], d: [22, 40], h: [10, 18], tex: 'corrugated_metal' },
+                    { style: 'warehouse', color: '#8a929c', roof: '#525a64', w: [26, 48], d: [20, 36], h: [9, 16], tex: 'metal_grate' },
+                    { style: 'brick',   color: '#8a5a4a', roof: '#4a2a22', w: [14, 24], d: [12, 22], h: [18, 40], tex: 'brick_building' },
+                    { style: 'brick',   color: '#6a5a52', roof: '#3a3230', w: [13, 22], d: [11, 20], h: [14, 34], tex: 'neon_graffiti' },
+                    { style: 'classic', color: '#b8b4ac', roof: '#6a6a70', w: [18, 32], d: [14, 26], h: [20, 46], tex: 'concrete_wall' },
+                    { style: 'house',   color: '#b09a7a', roof: '#7a4a3a', w: [12, 20], d: [10, 18], h: [8, 15],  tex: 'wood_plank' },
+                    { style: 'house',   color: '#9a948a', roof: '#5a5048', w: [13, 22], d: [11, 18], h: [8, 16],  tex: 'rock_cliff' },
+                    { style: 'villa',   color: '#d8d4cc', roof: '#9a9aa2', w: [16, 26], d: [14, 24], h: [10, 18], tex: 'marble_plaza' }
+                ];
+                while (buildings.length < BUILDING_COUNT * 1.6 && attempts < maxAttempts * 2) {
+                    attempts++;
+                    var x = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
+                    var z = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
+                    if (buildings.length >= BUILDING_COUNT && !(x < -1200 && z > 1200)) continue;
+                    var distFromCenter = Math.sqrt(x * x + z * z);
+                    if (distFromCenter < WORLD_SIZE * 0.10) continue;
+                    if (distFromCenter > WORLD_SIZE * 0.7) continue;
+                    if (isOnRoad(x, z)) continue;
+                    if (isOnMountain(x, z)) continue;
+                    var terrainType = getTerrainType(x, z);
+                    if (terrainType !== 'grass' && terrainType !== 'plateau' &&
+                        terrainType !== 'gravel' && terrainType !== 'forest') continue;
+                    var st = STYLES[Math.floor(Math.random() * STYLES.length)];
+                    var jc = (Math.random() - 0.5) * 30;
+                    buildings.push({
+                        x: x, z: z, y: getTerrainHeight(x, z),
+                        w: st.w[0] + Math.random() * (st.w[1] - st.w[0]),
+                        d: st.d[0] + Math.random() * (st.d[1] - st.d[0]),
+                        h: st.h[0] + Math.random() * (st.h[1] - st.h[0]),
+                        color: shadeColor(st.color, jc),
+                        roofColor: shadeColor(st.roof, jc * 0.5),
+                        wallTex: st.tex,
+                        windowColor: Math.random() < 0.5 ? '#ffaa44' : '#aaccff',
+                        floors: 0, windowCols: 0,
+                        style: st.style,
+                        rot: Math.random() * Math.PI * 2,
+                        seed: Math.random() * 1000
+                    });
+                    var b = buildings[buildings.length - 1];
+                    b.floors = Math.max(1, Math.floor(b.h / 4));
+                    b.windowCols = Math.max(1, Math.floor(b.w / 3));
+                }
+            }
+
+            function generateBillboards() {
+                billboards = [];
+                var texts = ['FORZA', 'ELIMINATOR', 'HORIZON', '极速', '淘汰之王', '地平线', '速度', '冠军'];
+                var colors = ['#ffaa00', '#ff3333', '#33aaff', '#33ff66', '#ff33aa', '#ffffff'];
+                var attempts = 0;
+                var maxAttempts = BILLBOARD_COUNT * 8;
+                while (billboards.length < BILLBOARD_COUNT && attempts < maxAttempts) {
+                    attempts++;
+                    var x = (Math.random() - 0.5) * WORLD_SIZE * 1.4;
+                    var z = (Math.random() - 0.5) * WORLD_SIZE * 1.4;
+                    var distFromCenter = Math.sqrt(x * x + z * z);
+                    if (distFromCenter < WORLD_SIZE * 0.2) continue;
+                    if (isOnMountain(x, z)) continue;
+
+                    billboards.push({
+                        x: x, z: z, y: getTerrainHeight(x, z),
+                        w: 15 + Math.random() * 10,
+                        h: 6 + Math.random() * 4,
+                        text: texts[Math.floor(Math.random() * texts.length)],
+                        color: colors[Math.floor(Math.random() * colors.length)]
+                    });
+                }
+            }
+
+            var CAR_PACKS = [
+                { lv: 1, name: '本田 City',     spd: 150, acc: 0.50, str: 0.040, color: '#cc3333', bodyW: 1.75, bodyL: 3.9, bodyH: 0.75, roofStyle: 'box', tailStyle: 'square', spoiler: false, exhausts: 1, type: 'sedan', mass: 1100, drive: 'FWD' },
+                { lv: 1, name: '丰田 Yaris',    spd: 148, acc: 0.52, str: 0.041, color: '#4477aa', bodyW: 1.72, bodyL: 3.8, bodyH: 0.72, roofStyle: 'round', tailStyle: 'led', spoiler: false, exhausts: 1, type: 'hatchback', mass: 1050, drive: 'FWD' },
+                { lv: 2, name: '斯巴鲁 Legacy', spd: 165, acc: 0.55, str: 0.039, color: '#3366cc', bodyW: 1.85, bodyL: 4.2, bodyH: 0.78, roofStyle: 'smooth', tailStyle: 'square', spoiler: false, exhausts: 1, type: 'sedan', mass: 1350, drive: 'AWD' },
+                { lv: 2, name: '大众 Golf',     spd: 160, acc: 0.57, str: 0.038, color: '#888888', bodyW: 1.80, bodyL: 4.0, bodyH: 0.75, roofStyle: 'box', tailStyle: 'led', spoiler: false, exhausts: 1, type: 'hatchback', mass: 1200, drive: 'FWD' },
+                { lv: 3, name: '三菱 Lancer',   spd: 180, acc: 0.60, str: 0.037, color: '#cc6633', bodyW: 1.90, bodyL: 4.3, bodyH: 0.80, roofStyle: 'smooth', tailStyle: 'split', spoiler: true, exhausts: 1, type: 'sedan', mass: 1400, drive: 'AWD' },
+                { lv: 3, name: '福特 Focus',    spd: 178, acc: 0.62, str: 0.036, color: '#3366aa', bodyW: 1.85, bodyL: 4.2, bodyH: 0.78, roofStyle: 'round', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'hatchback', mass: 1300, drive: 'FWD' },
+                { lv: 4, name: '丰田 86',       spd: 195, acc: 0.65, str: 0.035, color: '#ff4477', bodyW: 1.88, bodyL: 4.2, bodyH: 0.72, roofStyle: 'round', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'coupe', mass: 1250, drive: 'RWD' },
+                { lv: 4, name: '马自达 MX-5',   spd: 190, acc: 0.66, str: 0.034, color: '#ff6633', bodyW: 1.78, bodyL: 3.9, bodyH: 0.68, roofStyle: 'round', tailStyle: 'quad', spoiler: false, exhausts: 1, type: 'convertible', mass: 1000, drive: 'RWD' },
+                { lv: 5, name: '马自达 RX-7',   spd: 205, acc: 0.68, str: 0.034, color: '#ff2233', bodyW: 1.92, bodyL: 4.3, bodyH: 0.74, roofStyle: 'round', tailStyle: 'quad', spoiler: true, exhausts: 2, type: 'coupe', mass: 1280, drive: 'RWD' },
+                { lv: 5, name: '本田 NSX',      spd: 200, acc: 0.70, str: 0.033, color: '#dddddd', bodyW: 1.88, bodyL: 4.4, bodyH: 0.70, roofStyle: 'smooth', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'coupe', mass: 1350, drive: 'RWD' },
+                { lv: 6, name: '奥迪 RS6',      spd: 220, acc: 0.72, str: 0.032, color: '#33cc66', bodyW: 2.0, bodyL: 4.5, bodyH: 0.82, roofStyle: 'smooth', tailStyle: 'led', spoiler: false, exhausts: 2, type: 'sedan', mass: 1850, drive: 'AWD' },
+                { lv: 6, name: '宝马 M4',       spd: 218, acc: 0.74, str: 0.031, color: '#2255aa', bodyW: 1.95, bodyL: 4.6, bodyH: 0.78, roofStyle: 'smooth', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'coupe', mass: 1600, drive: 'RWD' },
+                { lv: 7, name: '福特拉力',      spd: 230, acc: 0.76, str: 0.031, color: '#cc33cc', bodyW: 2.05, bodyL: 4.4, bodyH: 0.85, roofStyle: 'box', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'hatchback', mass: 1400, drive: 'AWD' },
+                { lv: 7, name: '斯巴鲁 WRX',    spd: 228, acc: 0.78, str: 0.030, color: '#ffaa00', bodyW: 2.0, bodyL: 4.5, bodyH: 0.82, roofStyle: 'smooth', tailStyle: 'split', spoiler: true, exhausts: 2, type: 'sedan', mass: 1500, drive: 'AWD' },
+                { lv: 8, name: '保时捷 911',    spd: 245, acc: 0.80, str: 0.030, color: '#ffaa00', bodyW: 1.95, bodyL: 4.4, bodyH: 0.74, roofStyle: 'round', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'coupe', mass: 1500, drive: 'RWD' },
+                { lv: 8, name: '保时捷 Cayman', spd: 240, acc: 0.82, str: 0.029, color: '#ee5500', bodyW: 1.90, bodyL: 4.3, bodyH: 0.72, roofStyle: 'round', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'coupe', mass: 1400, drive: 'RWD' },
+                { lv: 9, name: '日产 GTR',      spd: 260, acc: 0.84, str: 0.028, color: '#33aaff', bodyW: 2.0, bodyL: 4.6, bodyH: 0.78, roofStyle: 'smooth', tailStyle: 'quad', spoiler: true, exhausts: 2, type: 'coupe', mass: 1750, drive: 'AWD' },
+                { lv: 9, name: '日产 370Z',     spd: 255, acc: 0.86, str: 0.027, color: '#2255dd', bodyW: 1.92, bodyL: 4.4, bodyH: 0.75, roofStyle: 'round', tailStyle: 'quad', spoiler: true, exhausts: 2, type: 'coupe', mass: 1550, drive: 'RWD' },
+                { lv: 10, name: '兰博 Urus',     spd: 275, acc: 0.88, str: 0.026, color: '#ff5500', bodyW: 2.15, bodyL: 4.8, bodyH: 0.90, roofStyle: 'smooth', tailStyle: 'y-shape', spoiler: true, exhausts: 4, type: 'suv', mass: 2200, drive: 'AWD' },
+                { lv: 10, name: '兰博 Huracan', spd: 278, acc: 0.89, str: 0.025, color: '#ffaa00', bodyW: 2.0, bodyL: 4.5, bodyH: 0.72, roofStyle: 'smooth', tailStyle: 'y-shape', spoiler: true, exhausts: 2, type: 'coupe', mass: 1420, drive: 'AWD' },
+                { lv: 11, name: '法拉利 SF90',   spd: 285, acc: 0.91, str: 0.024, color: '#ff3333', bodyW: 2.0, bodyL: 4.6, bodyH: 0.72, roofStyle: 'round', tailStyle: 'quad', spoiler: true, exhausts: 2, type: 'coupe', mass: 1570, drive: 'AWD' },
+                { lv: 11, name: '法拉利 488',    spd: 282, acc: 0.92, str: 0.023, color: '#ee2222', bodyW: 1.98, bodyL: 4.5, bodyH: 0.70, roofStyle: 'round', tailStyle: 'quad', spoiler: true, exhausts: 2, type: 'coupe', mass: 1475, drive: 'RWD' },
+                { lv: 12, name: '兰博 Aventador', spd: 292, acc: 0.93, str: 0.023, color: '#aaff22', bodyW: 2.1, bodyL: 4.7, bodyH: 0.72, roofStyle: 'smooth', tailStyle: 'y-shape', spoiler: true, exhausts: 4, type: 'coupe', mass: 1575, drive: 'AWD' },
+                { lv: 12, name: '兰博 Sian',      spd: 290, acc: 0.94, str: 0.022, color: '#ccff00', bodyW: 2.08, bodyL: 4.6, bodyH: 0.70, roofStyle: 'smooth', tailStyle: 'y-shape', spoiler: true, exhausts: 2, type: 'coupe', mass: 1520, drive: 'AWD' },
+                { lv: 13, name: '迈凯伦 720S',   spd: 298, acc: 0.95, str: 0.022, color: '#ff8800', bodyW: 2.05, bodyL: 4.6, bodyH: 0.72, roofStyle: 'round', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'coupe', mass: 1419, drive: 'RWD' },
+                { lv: 13, name: '迈凯伦 P1',     spd: 296, acc: 0.96, str: 0.021, color: '#ffaa22', bodyW: 2.02, bodyL: 4.5, bodyH: 0.70, roofStyle: 'round', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'coupe', mass: 1490, drive: 'RWD' },
+                { lv: 14, name: '布加迪 Chiron', spd: 305, acc: 0.97, str: 0.021, color: '#2244ff', bodyW: 2.2, bodyL: 4.9, bodyH: 0.78, roofStyle: 'round', tailStyle: 'led', spoiler: true, exhausts: 4, type: 'hyper', mass: 1996, drive: 'AWD' },
+                { lv: 14, name: '布加迪 Veyron', spd: 302, acc: 0.98, str: 0.020, color: '#3355ee', bodyW: 2.18, bodyL: 4.8, bodyH: 0.76, roofStyle: 'round', tailStyle: 'led', spoiler: true, exhausts: 4, type: 'hyper', mass: 1888, drive: 'AWD' },
+                { lv: 15, name: 'AMG One',       spd: 310, acc: 1.00, str: 0.020, color: '#ffffff', bodyW: 2.15, bodyL: 4.8, bodyH: 0.74, roofStyle: 'round', tailStyle: 'led', spoiler: true, exhausts: 4, type: 'hyper', mass: 1695, drive: 'AWD' },
+                { lv: 15, name: '红牛 RB17',     spd: 315, acc: 1.00, str: 0.019, color: '#ff2222', bodyW: 2.2, bodyL: 5.0, bodyH: 0.72, roofStyle: 'smooth', tailStyle: 'led', spoiler: true, exhausts: 4, type: 'hyper', mass: 900, drive: 'RWD' },
+                { lv: 3, name: '大众 Golf GTI',  spd: 175, acc: 0.56, str: 0.038, color: '#dd2222', bodyW: 1.85, bodyL: 4.3, bodyH: 0.82, roofStyle: 'box', tailStyle: 'led', spoiler: false, exhausts: 2, type: 'hatchback', mass: 1350, drive: 'FWD' },
+                { lv: 3, name: '马自达 MX-5',    spd: 170, acc: 0.55, str: 0.040, color: '#2277dd', bodyW: 1.78, bodyL: 4.0, bodyH: 0.70, roofStyle: 'round', tailStyle: 'round', spoiler: false, exhausts: 1, type: 'roadster', mass: 990, drive: 'RWD' },
+                { lv: 4, name: '丰田 GR86',      spd: 188, acc: 0.60, str: 0.037, color: '#eeeeee', bodyW: 1.86, bodyL: 4.2, bodyH: 0.72, roofStyle: 'round', tailStyle: 'led', spoiler: false, exhausts: 2, type: 'coupe', mass: 1280, drive: 'RWD' },
+                { lv: 4, name: '现代 Elantra N', spd: 192, acc: 0.62, str: 0.037, color: '#11bbdd', bodyW: 1.88, bodyL: 4.6, bodyH: 0.80, roofStyle: 'smooth', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'sedan', mass: 1450, drive: 'FWD' },
+                { lv: 5, name: '雷克萨斯 RC F',  spd: 205, acc: 0.66, str: 0.035, color: '#223388', bodyW: 1.95, bodyL: 4.7, bodyH: 0.78, roofStyle: 'round', tailStyle: 'quad', spoiler: true, exhausts: 2, type: 'coupe', mass: 1700, drive: 'RWD' },
+                { lv: 5, name: '宝马 M240i',     spd: 208, acc: 0.67, str: 0.035, color: '#88cc22', bodyW: 1.90, bodyL: 4.5, bodyH: 0.76, roofStyle: 'smooth', tailStyle: 'led', spoiler: false, exhausts: 2, type: 'coupe', mass: 1550, drive: 'RWD' },
+                { lv: 6, name: '阿尔法 Giulia',  spd: 220, acc: 0.73, str: 0.032, color: '#cc1133', bodyW: 1.95, bodyL: 4.7, bodyH: 0.78, roofStyle: 'smooth', tailStyle: 'led', spoiler: false, exhausts: 2, type: 'sedan', mass: 1600, drive: 'RWD' },
+                { lv: 6, name: '凯迪拉克 CT5-V', spd: 222, acc: 0.75, str: 0.032, color: '#556677', bodyW: 1.98, bodyL: 4.9, bodyH: 0.80, roofStyle: 'smooth', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'sedan', mass: 1750, drive: 'RWD' },
+                { lv: 8, name: '奥迪 RS5',       spd: 250, acc: 0.83, str: 0.029, color: '#1155aa', bodyW: 1.96, bodyL: 4.7, bodyH: 0.76, roofStyle: 'smooth', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'coupe', mass: 1720, drive: 'AWD' },
+                { lv: 8, name: 'AMG C63',        spd: 252, acc: 0.84, str: 0.028, color: '#222222', bodyW: 1.98, bodyL: 4.8, bodyH: 0.78, roofStyle: 'smooth', tailStyle: 'quad', spoiler: true, exhausts: 4, type: 'sedan', mass: 1790, drive: 'RWD' },
+                { lv: 10, name: '本田 NSX',      spd: 272, acc: 0.88, str: 0.026, color: '#dddddd', bodyW: 2.0, bodyL: 4.5, bodyH: 0.70, roofStyle: 'smooth', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'coupe', mass: 1490, drive: 'AWD' },
+                { lv: 10, name: '雷克萨斯 LFA',  spd: 276, acc: 0.89, str: 0.026, color: '#ffffff', bodyW: 1.98, bodyL: 4.5, bodyH: 0.72, roofStyle: 'round', tailStyle: 'quad', spoiler: true, exhausts: 2, type: 'coupe', mass: 1480, drive: 'RWD' },
+                { lv: 12, name: '科尼赛克 Jesko', spd: 300, acc: 0.95, str: 0.022, color: '#66ddee', bodyW: 2.1, bodyL: 4.7, bodyH: 0.70, roofStyle: 'round', tailStyle: 'led', spoiler: true, exhausts: 2, type: 'hyper', mass: 1420, drive: 'RWD' },
+                { lv: 12, name: '帕加尼 Huayra', spd: 297, acc: 0.94, str: 0.023, color: '#cca366', bodyW: 2.05, bodyL: 4.6, bodyH: 0.70, roofStyle: 'round', tailStyle: 'quad', spoiler: true, exhausts: 4, type: 'hyper', mass: 1280, drive: 'RWD' },
+                { lv: 14, name: '法拉利 LaFerrari', spd: 308, acc: 0.98, str: 0.021, color: '#ee1111', bodyW: 2.08, bodyL: 4.7, bodyH: 0.72, roofStyle: 'round', tailStyle: 'quad', spoiler: true, exhausts: 2, type: 'hyper', mass: 1255, drive: 'AWD' },
+                { lv: 14, name: '迈凯伦 Speedtail', spd: 306, acc: 0.97, str: 0.021, color: '#ff7711', bodyW: 2.1, bodyL: 5.1, bodyH: 0.68, roofStyle: 'round', tailStyle: 'led', spoiler: false, exhausts: 2, type: 'hyper', mass: 1430, drive: 'RWD' }
+            ];
+            CAR_PACKS.sort(function(a, b) { return a.lv - b.lv; });
+
+            function getCarByLevel(level, variant) {
+                var matches = CAR_PACKS.filter(function(c) { return c.lv === level; });
+                if (matches.length === 0) return CAR_PACKS[0];
+                return matches[variant % matches.length];
+            }
+
+            var OPP_COLORS = ['#33aaff', '#ff3333', '#33ff33', '#ffaa00', '#aa33ff', '#ff33aa', '#33ffaa', '#aa6633', '#3366aa', '#aa3366', '#66aa33', '#aa33aa'];
+
+            var gameMode = 'eliminator';
+            var freeAllCars = false;
+            function setFreeAllCars(v) {
+                freeAllCars = !!v;
+                var fu = document.getElementById('free-unlock');
+                if (fu) {
+                    fu.classList.toggle('on', freeAllCars);
+                    fu.querySelector('.fu-txt').textContent = freeAllCars
+                        ? '自由驾驶 · 全车已解锁' : '点击解锁全部车辆';
+                }
+                buildCarPackList();
+            }
+
+            var player = {
+                x: 0, z: 0, y: 0, angle: 0,
+                speed: 0, maxSpeed: 150, accel: 0.5, steer: 0.04,
+                level: 1, alive: true, inH2H: false,
+                color: CAR_PACKS[0].color, pitchAngle: 0, rollAngle: 0,
+                currentTerrain: 'asphalt', smoothY: 0,
+                carConfig: CAR_PACKS[0],
+                customColor: null,
+                vy: 0, airborne: false, airborneTime: 0, lastGroundY: 0,
+                suspension: 0, suspensionVel: 0,
+                wheelSpin: 0, engineRPM: 0, gear: 1, slip: 0,
+                steerInput: 0, drift: 0, driftYaw: 0, driftScore: 0, driftWasOn: false,
+                gravity: 28,
+                precheckSlope: 0, precheckWarning: false
+            };
+
+            var opponents = [];
+            var drops = [];
+
+            var zone = {
+                cx: 0, cz: 0, radius: WORLD_SIZE * 0.85, targetRadius: WORLD_SIZE * 0.85,
+                shrinkRate: 5, stage: 1, maxStage: 4,
+                stageTimer: 0, stageDuration: 40,
+                active: true, outsideTimeLeft: OUTSIDE_LIMIT
+            };
+
+            var finalShowdown = {
+                active: false, triggered: false,
+                centerX: 0, centerZ: 0, radius: 60,
+                startTime: 0, playerStartDist: 1, finished: false
+            };
+
+            var h2h = {
+                active: false, countdownActive: false, countdownStart: 0,
+                countdownDuration: 5, opponent: null, tx: 0, tz: 0,
+                startTime: 0, timeout: 30,
+                playerStartDist: 1, oppStartDist: 1,
+                playerLockX: 0, playerLockZ: 0, oppLockX: 0, oppLockZ: 0
+            };
+
+            var gameActive = false;
+            var gameFinished = false;
+            var aliveCount = TOTAL_OPP + 1;
+
+            var career = (function() {
+                try {
+                    var s = JSON.parse(localStorage.getItem('fh_career') || '{}');
+                    return {
+                        races: s.races || 0, wins: s.wins || 0,
+                        kills: s.kills || 0, topSpeed: s.topSpeed || 0,
+                        credits: s.credits || 0, level: s.level || 1,
+                        xp: s.xp || 0,
+                        levelMax: s.levelMax || 1,
+                        ownedSkins: s.ownedSkins || [],
+                        equippedSkin: s.equippedSkin || ''
+                    };
+                } catch (e) {
+                    return { races: 0, wins: 0, kills: 0, topSpeed: 0, credits: 0, level: 1, xp: 0,
+                        levelMax: 1, ownedSkins: [], equippedSkin: '' };
+                }
+            })();
+            function saveCareer() {
+                try { localStorage.setItem('fh_career', JSON.stringify(career)); } catch (e) {}
+            }
+            function addCareerXp(n) {
+                career.xp += n;
+                var need = career.level * 100;
+                while (career.xp >= need) {
+                    career.xp -= need;
+                    career.level++;
+                    need = career.level * 100;
+                }
+                saveCareer();
+            }
+            var rankedMatch = false;
+            var matchKills = 0;
+            var RANK_TIERS = [
+                { min: 0,    name: '青铜', color: '#cd7f32' },
+                { min: 1000, name: '白银', color: '#c9ced6' },
+                { min: 1400, name: '黄金', color: '#ffd257' },
+                { min: 1800, name: '铂金', color: '#7fffd4' },
+                { min: 2200, name: '钻石', color: '#8fd3ff' },
+                { min: 2600, name: '王者', color: '#ff6ad5' }
+            ];
+            var rankedMMR = 1200;
+            try {
+                var _mmr = localStorage.getItem('fh_mmr');
+                if (_mmr) rankedMMR = Math.max(0, parseInt(_mmr, 10) || 1200);
+            } catch (e) {}
+            function rankTier(m) {
+                var t = RANK_TIERS[0];
+                for (var i = 0; i < RANK_TIERS.length; i++) if (m >= RANK_TIERS[i].min) t = RANK_TIERS[i];
+                return t;
+            }
+            function saveMMR() {
+                try { localStorage.setItem('fh_mmr', String(rankedMMR)); } catch (e) {}
+            }
+            function refreshRankUI() {
+                var t = rankTier(rankedMMR);
+                var el = document.getElementById('fh-rank');
+                var txt = document.getElementById('fh-rank-txt');
+                if (txt) txt.textContent = t.name + ' ' + rankedMMR;
+                if (el) {
+                    el.style.background = 'linear-gradient(135deg, ' + t.color + ', ' + t.color + 'cc)';
+                    el.title = '排位赛段位：' + t.name + '（' + rankedMMR + ' 分）';
+                }
+            }
+            var matchStartTime = 0;
+            function applyRankedResult(win, kills) {
+                if (matchStartTime) {
+                    try {
+                        recordLeaderboard({
+                            mode: gameMode,
+                            win: win,
+                            kills: kills,
+                            time: (Date.now() - matchStartTime) / 1000
+                        });
+                    } catch (e) {}
+                    matchStartTime = 0;
+                }
+                if (!rankedMatch) return;
+                var delta = win ? 32 + kills * 3 : -18 + kills * 3;
+                if (delta < -30) delta = -30;
+                var before = rankTier(rankedMMR).name;
+                rankedMMR = Math.max(0, rankedMMR + delta);
+                saveMMR();
+                refreshRankUI();
+                var after = rankTier(rankedMMR).name;
+                var msg = '📈 排位 ' + (delta >= 0 ? '+' : '') + delta + ' · ' + after + ' ' + rankedMMR;
+                if (before !== after) msg = '🎖️ 段位晋升 → ' + after + '！ ' + msg;
+                showMsg(msg, 4000);
+            }
+
+            function refreshHomeStats() {
+                var set = function(id, v) {
+                    var el = document.getElementById(id);
+                    if (el) el.textContent = v;
+                };
+                set('fh-player-lv', 'Lv.' + career.level);
+                set('fh-cr-num', career.credits.toLocaleString());
+                set('fh-stat-races', career.races);
+                set('fh-stat-wins', career.wins);
+                set('fh-stat-kills', career.kills);
+                set('fh-stat-topspd', Math.round(career.topSpeed));
+                refreshRankUI();
+                var fill = document.getElementById('fh-season-fill');
+                if (fill) fill.style.width = Math.min(100, career.xp / (career.level * 100) * 100) + '%';
+                var cfg = player.carConfig || CAR_PACKS[0];
+                var setT = function(id, v) {
+                    var el = document.getElementById(id);
+                    if (el) el.textContent = v;
+                };
+                setT('fh-garage-name', cfg.name);
+                setT('fh-garage-lv', 'Lv.' + cfg.lv);
+                setT('fh-garage-stat', cfg.spd + ' KM/H · 加速 ' + Math.round(cfg.acc * 100) + ' · ' + cfg.drive);
+                var spdPct = Math.max(6, Math.min(100, (cfg.spd - 130) / (315 - 130) * 100));
+                var accPct = Math.max(6, Math.min(100, (cfg.acc - 0.45) / (1.0 - 0.45) * 100));
+                var bsEl = document.getElementById('fh-bar-spd'); if (bsEl) bsEl.style.width = spdPct.toFixed(1) + '%';
+                var baEl = document.getElementById('fh-bar-acc'); if (baEl) baEl.style.width = accPct.toFixed(1) + '%';
+                var hintEl = document.querySelector('.fh-garage-hint');
+                if (hintEl) hintEl.textContent = '🏁 淘汰对手解锁更高等级 ｜ 车牌 ' + (SET.plate || 'FH·' + cfg.lv);
+                var recEl = document.getElementById('fh-best-rec');
+                if (recEl) {
+                    var lbArr = loadLeaderboard();
+                    if (lbArr.length) {
+                        var wins = 0, bestKills = 0;
+                        for (var li = 0; li < lbArr.length; li++) {
+                            if (lbArr[li].win) wins++;
+                            if (lbArr[li].kills > bestKills) bestKills = lbArr[li].kills;
+                        }
+                        recEl.textContent = '🏆 本机夺冠 ' + wins + ' 次 ｜ 最多单场淘汰 ' + bestKills + ' ｜ 共 ' + lbArr.length + ' 条记录';
+                        recEl.style.display = '';
+                    } else {
+                        recEl.style.display = 'none';
+                    }
+                }
+                var gcar = document.getElementById('fh-garage-car');
+                if (gcar) gcar.innerHTML = carSvgMarkup(player.customColor || cfg.color, 118, 38);
+            }
+
+            var dayProgress = 0.35;
+            var daySpeed = 0.003;
+
+            var keys = { accel: false, brake: false, left: false, right: false, handbrake: false };
+
+            var steeringWheel = document.getElementById('steering-wheel');
+            var steerTouchId = null;
+            var steerCenterX = 0, steerCenterY = 0;
+
+            steeringWheel.addEventListener('touchstart', function(e) {
+                e.preventDefault();
+                var touch = e.changedTouches[0];
+                steerTouchId = touch.identifier;
+                var rect = steeringWheel.getBoundingClientRect();
+                steerCenterX = rect.left + rect.width / 2;
+                steerCenterY = rect.top + rect.height / 2;
+                updateSteering(touch.clientX, touch.clientY);
+            }, { passive: false });
+
+            steeringWheel.addEventListener('touchmove', function(e) {
+                e.preventDefault();
+                for (var i = 0; i < e.changedTouches.length; i++) {
+                    if (e.changedTouches[i].identifier === steerTouchId) {
+                        updateSteering(e.changedTouches[i].clientX, e.changedTouches[i].clientY);
+                    }
+                }
+            }, { passive: false });
+
+            steeringWheel.addEventListener('touchend', function(e) {
+                e.preventDefault();
+                steerTouchId = null;
+                keys.left = false;
+                keys.right = false;
+                steeringWheel.style.transform = 'rotate(0deg)';
+            }, { passive: false });
+
+            steeringWheel.addEventListener('touchcancel', function(e) {
+                e.preventDefault();
+                steerTouchId = null;
+                keys.left = false;
+                keys.right = false;
+                steeringWheel.style.transform = 'rotate(0deg)';
+            }, { passive: false });
+
+            var steerMouse = false;
+            steeringWheel.addEventListener('mousedown', function(e) {
+                e.preventDefault();
+                steerMouse = true;
+                var rect = steeringWheel.getBoundingClientRect();
+                steerCenterX = rect.left + rect.width / 2;
+                steerCenterY = rect.top + rect.height / 2;
+                updateSteering(e.clientX, e.clientY);
+            });
+            window.addEventListener('mousemove', function(e) {
+                if (steerMouse) updateSteering(e.clientX, e.clientY);
+            });
+            window.addEventListener('mouseup', function() {
+                if (!steerMouse) return;
+                steerMouse = false;
+                keys.left = false;
+                keys.right = false;
+                steeringWheel.style.transform = 'rotate(0deg)';
+            });
+
+            function updateSteering(touchX, touchY) {
+                var dx = touchX - steerCenterX;
+                var dist = Math.sqrt(dx * dx + (touchY - steerCenterY) * (touchY - steerCenterY));
+                if (dist < 10) {
+                    keys.left = false;
+                    keys.right = false;
+                    steeringWheel.style.transform = 'rotate(0deg)';
+                    return;
+                }
+                if (dx > 0) {
+                    keys.right = true;
+                    keys.left = false;
+                    steeringWheel.style.transform = 'rotate(' + Math.min(30, dx / 3) + 'deg)';
+                } else {
+                    keys.left = true;
+                    keys.right = false;
+                    steeringWheel.style.transform = 'rotate(' + Math.max(-30, dx / 3) + 'deg)';
+                }
+            }
+
+            function bindPedal(id, key) {
+                var el = document.getElementById(id);
+                if (!el) return;
+                var set = function(v) {
+                    keys[key] = v;
+                    el.classList.toggle('pressed', v);
+                };
+                el.addEventListener('touchstart', function(e) { e.preventDefault(); set(true); }, { passive: false });
+                el.addEventListener('touchend', function(e) { e.preventDefault(); set(false); }, { passive: false });
+                el.addEventListener('touchcancel', function(e) { e.preventDefault(); set(false); }, { passive: false });
+                el.addEventListener('mousedown', function(e) { e.preventDefault(); set(true); });
+                el.addEventListener('mouseup', function(e) { e.preventDefault(); set(false); });
+                el.addEventListener('mouseleave', function() { set(false); });
+            }
+            bindPedal('pedal-accel', 'accel');
+            bindPedal('pedal-brake', 'brake');
+            bindPedal('pedal-handbrake', 'handbrake');
+
+            var keybindings = {
+                accel: ['w', 'arrowup'],
+                brake: ['s', 'arrowdown'],
+                left: ['a', 'arrowleft'],
+                right: ['d', 'arrowright'],
+                handbrake: [' ', 'shift'],
+                reset: ['r'],
+                view: ['v'],
+                gearup: ['e'],
+                geardown: ['q']
+            };
+
+            window.addEventListener('keydown', function(e) {
+                var tgt = e.target && e.target.tagName;
+                if (tgt === 'INPUT' || tgt === 'TEXTAREA') return;
+                var k = e.key.toLowerCase();
+                if (keybindings.accel.indexOf(k) >= 0) { keys.accel = true; e.preventDefault(); }
+                if (keybindings.brake.indexOf(k) >= 0) { keys.brake = true; e.preventDefault(); }
+                if (keybindings.left.indexOf(k) >= 0) { keys.left = true; e.preventDefault(); }
+                if (keybindings.right.indexOf(k) >= 0) { keys.right = true; e.preventDefault(); }
+                if (keybindings.handbrake.indexOf(k) >= 0) { keys.handbrake = true; e.preventDefault(); }
+                if (keybindings.reset.indexOf(k) >= 0) { resetGame(); e.preventDefault(); }
+                if (keybindings.view.indexOf(k) >= 0) { cycleView(); e.preventDefault(); }
+                if (keybindings.gearup.indexOf(k) >= 0) { manualShift(1); e.preventDefault(); }
+                if (keybindings.geardown.indexOf(k) >= 0) { manualShift(-1); e.preventDefault(); }
+            });
+            window.addEventListener('keyup', function(e) {
+                var k = e.key.toLowerCase();
+                if (keybindings.accel.indexOf(k) >= 0) keys.accel = false;
+                if (keybindings.brake.indexOf(k) >= 0) keys.brake = false;
+                if (keybindings.left.indexOf(k) >= 0) keys.left = false;
+                if (keybindings.right.indexOf(k) >= 0) keys.right = false;
+                if (keybindings.handbrake.indexOf(k) >= 0) keys.handbrake = false;
+            });
+
+            document.getElementById('reset-btn').addEventListener('touchstart', function(e) { e.preventDefault(); resetGame(); }, { passive: false });
+            document.getElementById('reset-btn').addEventListener('click', function() { resetGame(); });
+
+            var soundBtn = document.getElementById('sound-btn');
+            function toggleSound() {
+                soundOn = !soundOn;
+                soundBtn.textContent = soundOn ? '🔊' : '🔇';
+                soundBtn.classList.add('pressed');
+                setTimeout(function() { soundBtn.classList.remove('pressed'); }, 150);
+                if (soundOn) resumeAudio();
+                if (masterG) masterG.gain.value = soundOn ? SET.vol : 0;
+            }
+            soundBtn.addEventListener('touchstart', function(e) { e.preventDefault(); toggleSound(); }, { passive: false });
+            soundBtn.addEventListener('click', function() { toggleSound(); });
+
+            var viewBtn = document.getElementById('view-btn');
+            function pressFx(el) {
+                el.classList.add('pressed');
+                setTimeout(function() { el.classList.remove('pressed'); }, 140);
+            }
+            viewBtn.addEventListener('touchstart', function(e) { e.preventDefault(); pressFx(viewBtn); cycleView(); }, { passive: false });
+            viewBtn.addEventListener('click', function() { pressFx(viewBtn); cycleView(); });
+
+            var gearModeBtn = document.getElementById('gear-mode-btn');
+            var gearMode = 'auto';
+            try { gearMode = localStorage.getItem('fh_gearmode') || 'auto'; } catch (e) {}
+            function applyGearMode() {
+                var manual = gearMode === 'manual';
+                gearModeBtn.textContent = manual ? 'MT' : 'AT';
+                gearModeBtn.classList.toggle('manual', manual);
+                document.body.classList.toggle('manual-gear', manual);
+                if (!manual && player) player.gearManual = 1;
+            }
+            function toggleGearMode() {
+                gearMode = gearMode === 'auto' ? 'manual' : 'auto';
+                try { localStorage.setItem('fh_gearmode', gearMode); } catch (e) {}
+                applyGearMode();
+                showMsg(gearMode === 'manual' ? '手动挡 · E升 Q降' : '自动挡', 1200);
+            }
+            gearModeBtn.addEventListener('touchstart', function(e) { e.preventDefault(); pressFx(gearModeBtn); toggleGearMode(); }, { passive: false });
+            gearModeBtn.addEventListener('click', function() { pressFx(gearModeBtn); toggleGearMode(); });
+
+            function manualShift(dir) {
+                if (gearMode !== 'manual' || !player) return;
+                var g = (player.gearManual || 1) + dir;
+                if (g < 1) g = 1;
+                if (g > 6) g = 6;
+                if (g === player.gearManual) return;
+                player.gearManual = g;
+                pressFx(document.getElementById(dir > 0 ? 'shift-up-btn' : 'shift-down-btn'));
+                if (dir < 0 && Math.abs(player.speed) > 30) addShake(0.18);
+            }
+            var suBtn = document.getElementById('shift-up-btn'), sdBtn = document.getElementById('shift-down-btn');
+            suBtn.addEventListener('touchstart', function(e) { e.preventDefault(); manualShift(1); }, { passive: false });
+            suBtn.addEventListener('click', function() { manualShift(1); });
+            sdBtn.addEventListener('touchstart', function(e) { e.preventDefault(); manualShift(-1); }, { passive: false });
+            sdBtn.addEventListener('click', function() { manualShift(-1); });
+            applyGearMode();
+
+            document.getElementById('home-btn').addEventListener('touchstart', function(e) {
+                e.preventDefault();
+                document.getElementById('home-screen').classList.remove('hidden');
+                gameActive = false;
+            }, { passive: false });
+            document.getElementById('home-btn').addEventListener('click', function() {
+                document.getElementById('home-screen').classList.remove('hidden');
+                gameActive = false;
+                refreshHomeStats();
+            });
+
+            var listeningKey = null;
+            document.querySelectorAll('#keybind-panel .key').forEach(function(el) {
+                el.addEventListener('click', function() {
+                    if (listeningKey) return;
+                    listeningKey = el;
+                    el.textContent = '...';
+                    el.classList.add('listening');
+                });
+            });
+
+            window.addEventListener('keydown', function(e) {
+                if (!listeningKey) return;
+                e.preventDefault();
+                var action = listeningKey.dataset.action;
+                var k = e.key;
+                keybindings[action] = [k.toLowerCase()];
+                listeningKey.textContent = k.toUpperCase();
+                listeningKey.classList.remove('listening');
+                listeningKey = null;
+            });
+
+            document.getElementById('keybind-close').addEventListener('click', function() {
+                document.getElementById('keybind-panel').classList.remove('open');
+                if (!gameActive) {
+                    document.getElementById('home-screen').classList.remove('hidden');
+                }
+            });
+
+            window.addEventListener('keydown', function(e) {
+                if (e.key === 'Escape' && gameActive) {
+                    document.getElementById('keybind-panel').classList.add('open');
+                }
+                if ((e.key === 'm' || e.key === 'M') && gameActive &&
+                    document.getElementById('keybind-panel').classList.contains('open') === false &&
+                    document.getElementById('settings-panel').classList.contains('open') === false) {
+                    setMinimapExpanded(!mmExpanded);
+                }
+            });
+
+            var LIVERY_COLORS = [
+                '#cc3333', '#ff6633', '#ffaa00', '#aaff22', '#33cc66',
+                '#33ffaa', '#33aaff', '#3366cc', '#aa33ff', '#ff33aa',
+                '#ffffff', '#cccccc', '#888888', '#333333', '#000000',
+                '#ff2222', '#2255aa', '#ff8800', '#ccff00', '#2244ff'
+            ];
+
+            function buildLiveryPanel() {
+                var container = document.getElementById('livery-colors');
+                container.innerHTML = '';
+                LIVERY_COLORS.forEach(function(color) {
+                    var swatch = document.createElement('div');
+                    swatch.className = 'livery-swatch';
+                    swatch.style.background = color;
+                    if (player.customColor === color) swatch.classList.add('selected');
+                    var check = document.createElement('div');
+                    check.className = 'check';
+                    check.textContent = '✓';
+                    swatch.appendChild(check);
+                    swatch.addEventListener('click', function() {
+                        player.customColor = color;
+                        updateLiveryPreview();
+                        document.querySelectorAll('.livery-swatch').forEach(function(s) {
+                            s.classList.remove('selected');
+                        });
+                        swatch.classList.add('selected');
+                    });
+                    container.appendChild(swatch);
+                });
+                buildCarPackList();
+                updateLiveryPreview();
+            }
+
+            function buildCarPackList() {
+                var list = document.getElementById('car-pack-list');
+                if (!list) return;
+                list.innerHTML = '';
+                var curPack = player.carConfig;
+                CAR_PACKS.forEach(function(pack, idx) {
+                    var item = document.createElement('div');
+                    var unlocked = freeAllCars || pack.lv <= (player.level || 1);
+                    var isCurrent = pack === curPack;
+                    item.className = 'car-pack-item' +
+                        (unlocked ? '' : ' locked') + (isCurrent ? ' current' : '');
+                    var tier = pack.lv <= 3 ? 'g1' : pack.lv <= 6 ? 'g2' :
+                               pack.lv <= 9 ? 'g3' : pack.lv <= 12 ? 'g4' : 'g5';
+                    var spdBar = Math.max(6, Math.min(100, Math.round((pack.spd - 140) / 175 * 100)));
+                    item.innerHTML =
+                        '<span class="pack-lv ' + tier + '">' + (unlocked ? '' : '🔒 ') + 'Lv.' + pack.lv + '</span>' +
+                        '<span class="pack-name">' + pack.name + '</span>' +
+                        '<span class="pack-stat">' + pack.spd + ' KM/H · ' + Math.round(pack.acc * 100) +
+                            (unlocked ? '' : ' · 需 Lv.' + pack.lv) + '</span>' +
+                        '<span class="pack-bar"><i style="width:' + spdBar + '%"></i></span>';
+                    item.addEventListener('click', function() {
+                        if (!unlocked) return;
+                        player.carConfig = pack;
+                        player.maxSpeed = pack.spd;
+                        player.accel = pack.acc;
+                        player.steer = pack.str;
+                        player.color = pack.color;
+                        player.customColor = pack.color;
+                        buildCarPackList();
+                        updateLiveryPreview();
+                        refreshHomeStats();
+                    });
+                    list.appendChild(item);
+                });
+            }
+
+            function carSvgMarkup(c, w, h) {
+                return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 220 70">' +
+                    '<ellipse cx="110" cy="62" rx="80" ry="6" fill="rgba(0,0,0,0.3)"/>' +
+                    '<rect x="20" y="24" width="180" height="30" rx="14" fill="' + c + '"/>' +
+                    '<rect x="20" y="24" width="180" height="10" rx="5" fill="' + shadeColorHex(c, 25) + '" opacity="0.8"/>' +
+                    '<rect x="70" y="12" width="80" height="22" rx="8" fill="' + c + '"/>' +
+                    '<rect x="75" y="14" width="70" height="8" rx="4" fill="rgba(20,30,50,0.85)"/>' +
+                    '<circle cx="52" cy="56" r="10" fill="#111"/>' +
+                    '<circle cx="52" cy="56" r="4" fill="#666"/>' +
+                    '<circle cx="168" cy="56" r="10" fill="#111"/>' +
+                    '<circle cx="168" cy="56" r="4" fill="#666"/>' +
+                    '<rect x="100" y="32" width="20" height="6" rx="2" fill="rgba(255,255,255,0.4)"/>' +
+                    '</svg>';
+            }
+
+            function updateLiveryPreview() {
+                var preview = document.getElementById('livery-preview');
+                var c = player.customColor || player.color;
+                preview.innerHTML = carSvgMarkup(c, 220, 70);
+            }
+
+            function shadeColorHex(color, percent) {
+                var c = color.replace('#', '');
+                if (c.length === 3) c = c[0] + c[0] + c[1] + c[1] + c[2] + c[2];
+                var r = parseInt(c.substr(0, 2), 16);
+                var g = parseInt(c.substr(2, 2), 16);
+                var b = parseInt(c.substr(4, 2), 16);
+                r = Math.max(0, Math.min(255, r + Math.round(r * percent / 100)));
+                g = Math.max(0, Math.min(255, g + Math.round(g * percent / 100)));
+                b = Math.max(0, Math.min(255, b + Math.round(b * percent / 100)));
+                return 'rgb(' + r + ',' + g + ',' + b + ')';
+            }
+
+            document.getElementById('menu-livery').addEventListener('click', function() {
+                document.getElementById('home-screen').classList.add('hidden');
+                document.getElementById('livery-panel').classList.add('open');
+                buildLiveryPanel();
+            });
+
+            document.getElementById('free-unlock').addEventListener('click', function() {
+                setFreeAllCars(!freeAllCars);
+            });
+
+            document.getElementById('livery-close').addEventListener('click', function() {
+                document.getElementById('livery-panel').classList.remove('open');
+                if (!gameActive) {
+                    document.getElementById('home-screen').classList.remove('hidden');
+                }
+            });
+
+            var timeSlider = document.getElementById('time-slider');
+            var timeCurrent = document.getElementById('time-current');
+            var timeSpeedBtns = document.querySelectorAll('.time-speed-btn');
+
+            function updateTimeDisplay() {
+                var p = dayProgress;
+                var label = '';
+                if (p < 0.1 || p > 0.9) label = '深夜';
+                else if (p < 0.25) label = '清晨';
+                else if (p < 0.45) label = '上午';
+                else if (p < 0.6) label = '正午';
+                else if (p < 0.75) label = '下午';
+                else if (p < 0.9) label = '黄昏';
+                timeCurrent.textContent = label;
+                timeSlider.value = p * 100;
+            }
+
+            timeSlider.addEventListener('input', function() {
+                dayProgress = parseInt(this.value) / 100;
+                updateTimeDisplay();
+            });
+
+            timeSpeedBtns.forEach(function(btn) {
+                btn.addEventListener('click', function() {
+                    timeSpeedBtns.forEach(function(b) { b.classList.remove('active'); });
+                    btn.classList.add('active');
+                    daySpeed = parseFloat(btn.dataset.speed);
+                });
+            });
+
+            document.getElementById('menu-time').addEventListener('click', function() {
+                document.getElementById('home-screen').classList.add('hidden');
+                document.getElementById('time-panel').classList.add('open');
+                updateTimeDisplay();
+            });
+
+            document.getElementById('time-close').addEventListener('click', function() {
+                document.getElementById('time-panel').classList.remove('open');
+                if (!gameActive) {
+                    document.getElementById('home-screen').classList.remove('hidden');
+                }
+            });
+
+            function bindRange(id, valId, key, scale, onChange) {
+                var el = document.getElementById(id), vl = document.getElementById(valId);
+                if (!el) return;
+                el.value = Math.round(SET[key] * (scale || 1));
+                if (vl) vl.textContent = el.value + '%';
+                el.addEventListener('input', function() {
+                    var v = parseInt(el.value, 10);
+                    if (vl) vl.textContent = v + '%';
+                    SET[key] = v / (scale || 1);
+                    saveSettings();
+                    if (onChange) onChange();
+                });
+            }
+            bindRange('set-steer', 'set-steer-val', 'steerSens', 100);
+            bindRange('set-return', 'set-return-val', 'steerReturn', 100);
+            bindRange('set-vol', 'set-vol-val', 'vol', 100, applyVolumes);
+            bindRange('set-eng', 'set-eng-val', 'engVol', 100);
+            bindRange('set-wind', 'set-wind-val', 'windVol', 100);
+            bindRange('set-music', 'set-music-val', 'musicVol', 100, applyVolumes);
+            bindRange('set-viewdist', 'set-viewdist-val', 'viewDist', 100, applyQuality);
+
+            var plateInput = document.getElementById('set-plate');
+            plateInput.value = SET.plate;
+            plateInput.addEventListener('input', function() {
+                var clean = sanitizePlate(plateInput.value);
+                if (clean !== plateInput.value) plateInput.value = clean;
+                SET.plate = clean;
+                saveSettings();
+            });
+            plateInput.addEventListener('change', function() {
+                showMsg(SET.plate ? '🖼️ 车牌已更新：' + SET.plate : '车牌已恢复默认', 2600);
+            });
+
+            function bindSeg(groupId, key, onChange) {
+                var group = document.getElementById(groupId);
+                if (!group) return;
+                var btns = group.querySelectorAll('.seg-btn');
+                btns.forEach(function(b) {
+                    b.classList.toggle('active', parseInt(b.dataset.q !== undefined ? b.dataset.q : b.dataset.s, 10) === SET[key]);
+                    b.addEventListener('click', function() {
+                        btns.forEach(function(x) { x.classList.remove('active'); });
+                        b.classList.add('active');
+                        SET[key] = parseInt(b.dataset.q !== undefined ? b.dataset.q : b.dataset.s, 10);
+                        saveSettings();
+                        if (onChange) onChange();
+                    });
+                });
+            }
+            bindSeg('set-quality', 'quality', applyQuality);
+            bindSeg('set-shadow', 'shadow', applyQuality);
+
+            var themeDots = document.querySelectorAll('#set-theme .theme-dot');
+            themeDots.forEach(function(d) {
+                d.classList.toggle('active', d.dataset.t === SET.theme);
+                d.addEventListener('click', function() {
+                    themeDots.forEach(function(x) { x.classList.remove('active'); });
+                    d.classList.add('active');
+                    SET.theme = d.dataset.t;
+                    saveSettings();
+                    applyTheme();
+                });
+            });
+
+            document.getElementById('menu-settings').addEventListener('click', function() {
+                document.getElementById('home-screen').classList.add('hidden');
+                document.getElementById('settings-panel').classList.add('open');
+            });
+            document.getElementById('settings-close').addEventListener('click', function() {
+                saveSettings();
+                document.getElementById('settings-panel').classList.remove('open');
+                if (!gameActive) document.getElementById('home-screen').classList.remove('hidden');
+                showMsg('✅ 设置已保存（本机生效）', 2200);
+            });
+
+            var LB_KEY = 'fh_leaderboard';
+            function loadLeaderboard() {
+                try {
+                    var arr = JSON.parse(localStorage.getItem(LB_KEY) || '[]');
+                    return Array.isArray(arr) ? arr : [];
+                } catch (e) { return []; }
+            }
+            function saveLeaderboard(arr) {
+                try { localStorage.setItem(LB_KEY, JSON.stringify(arr.slice(0, 20))); } catch (e) {}
+            }
+            function recordLeaderboard(entry) {
+                if (!entry || typeof entry !== 'object') return;
+                var rec = {
+                    d: Date.now(),
+                    mode: String(entry.mode || 'eliminator').slice(0, 20),
+                    win: !!entry.win,
+                    kills: Math.max(0, Math.min(99, Math.round(+entry.kills || 0))),
+                    time: Math.max(0, Math.round(+entry.time || 0)),
+                    score: 0
+                };
+                rec.score = rec.kills * 100 + (rec.win ? 500 : 0) + (rec.win ? Math.max(0, 300 - rec.time) : 0);
+                var arr = loadLeaderboard();
+                arr.push(rec);
+                arr.sort(function(a, b) { return b.score - a.score; });
+                saveLeaderboard(arr);
+            }
+            var LB_MODE_NAME = { eliminator: '淘汰之王', ranked: '排位赛', freeroam: '自由驾驶' };
+            function renderLeaderboard() {
+                var list = document.getElementById('lb-list');
+                if (!list) return;
+                var arr = loadLeaderboard();
+                if (!arr.length) {
+                    list.innerHTML = '<div class="lb-empty">暂无记录 · 完成比赛后自动上榜</div>';
+                    return;
+                }
+                var html = '';
+                for (var i = 0; i < Math.min(10, arr.length); i++) {
+                    var r = arr[i];
+                    var dt = new Date(r.d);
+                    var dateStr = (dt.getMonth() + 1) + '/' + dt.getDate() + ' ' +
+                        String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
+                    var title = (r.win ? '🏆 夺冠' : '🏁 完赛') + ' · ' + (LB_MODE_NAME[r.mode] || r.mode);
+                    var sub = dateStr + ' · 淘汰 ' + r.kills + (r.time ? ' · 用时 ' + Math.floor(r.time / 60) + ':' + String(r.time % 60).padStart(2, '0') : '');
+                    html += '<div class="lb-row' + (i === 0 ? ' top1' : '') + '">' +
+                        '<div class="lb-rank">' + (i + 1) + '</div>' +
+                        '<div class="lb-main"><span class="lb-title">' + title + '</span><span class="lb-sub">' + sub + '</span></div>' +
+                        '<div class="lb-score">' + r.score + '</div></div>';
+                }
+                list.innerHTML = html;
+            }
+            document.getElementById('menu-leaderboard').addEventListener('click', function() {
+                document.getElementById('home-screen').classList.add('hidden');
+                document.getElementById('leaderboard-panel').classList.add('open');
+                renderLeaderboard();
+            });
+            document.getElementById('lb-close').addEventListener('click', function() {
+                document.getElementById('leaderboard-panel').classList.remove('open');
+                if (!gameActive) document.getElementById('home-screen').classList.remove('hidden');
+            });
+            document.getElementById('lb-clear').addEventListener('click', function() {
+                saveLeaderboard([]);
+                renderLeaderboard();
+                showMsg('🗑️ 本地排行榜已清空', 2000);
+            });
+
+            var LEVEL_TOTAL = 100;
+            var levelGoal = null;
+            var pendingLevel = null;
+            var lastLevelRetry = null;
+            var LEVEL_TYPES = ['sprint', 'time', 'drift', 'speed'];
+            var LEVEL_TYPE_NAMES = { sprint: '航点冲刺', time: '限时穿越', drift: '漂移大师', speed: '极速挑战' };
+
+            function levelConfig(n) {
+                var type = LEVEL_TYPES[(n - 1) % 4];
+                var tier = Math.ceil(n / 25);
+                var cfg = { id: n, type: type, tier: tier,
+                    name: '第' + n + '关 · ' + LEVEL_TYPE_NAMES[type],
+                    reward: 300 + n * 35 };
+                if (type === 'sprint') { cfg.wps = 5 + tier * 2; cfg.time = 80 + tier * 15 + (n % 5) * 6; }
+                else if (type === 'time') { cfg.wps = 8 + tier * 3; cfg.time = 85 + tier * 12; }
+                else if (type === 'drift') { cfg.need = 350 + n * 28; cfg.time = 150; }
+                else { cfg.need = 130 + tier * 28; cfg.time = 120; }
+                return cfg;
+            }
+
+            function buildWaypoints(count, straight) {
+                var wps = [], ang = player.angle, x = player.x, z = player.z;
+                var half = WORLD_SIZE;
+                for (var i = 0; i < count; i++) {
+                    if (!straight) ang += (Math.random() - 0.5) * 1.1;
+                    var step = straight ? 140 : (200 + Math.random() * 170);
+                    x += Math.sin(ang) * step;
+                    z += Math.cos(ang) * step;
+                    if (x > half) x -= half * 2; else if (x < -half) x += half * 2;
+                    if (z > half) z -= half * 2; else if (z < -half) z += half * 2;
+                    wps.push({ x: x, z: z, done: false });
+                }
+                return wps;
+            }
+
+            function setupLevelGoal(cfg) {
+                var g = { n: cfg.id, type: cfg.type, name: cfg.name, reward: cfg.reward,
+                    have: 0, need: cfg.wps || cfg.need || 0, timeLeft: cfg.time || 999,
+                    wps: null, lastDrift: 0 };
+                if (cfg.wps) g.wps = buildWaypoints(cfg.wps, cfg.straight);
+                levelGoal = g;
+                applyLevel(Math.min(15, Math.max(1, 1 + Math.floor((cfg.id || 10) / 7))), 0);
+                var chip = document.getElementById('level-chip');
+                if (chip) {
+                    chip.style.display = '';
+                    document.getElementById('level-lbl').textContent = cfg.id ? '第' + cfg.id + '关' : '挑战';
+                }
+                showMsg('🏁 ' + cfg.name + ' · GO!', 3000);
+                playSfx('go', 0.8);
+            }
+
+            function setLevelHud(txt) {
+                var el = document.getElementById('level-val');
+                if (el && el._t !== txt) { el.textContent = txt; el._t = txt; }
+            }
+
+            function updateLevelGoal(dt) {
+                if (pendingLevel && gameActive && typeof T3 !== 'undefined' && T3.player) {
+                    var cfg = pendingLevel; pendingLevel = null;
+                    setupLevelGoal(cfg);
+                }
+                var g = levelGoal;
+                if (!g || !gameActive) return;
+                if (g.type === 'sprint' || g.type === 'time') {
+                    g.timeLeft -= dt;
+                    var wp = g.wps[g.have];
+                    if (wp) {
+                        var dx = wrapDelta(player.x - wp.x), dz = wrapDelta(player.z - wp.z);
+                        if (dx * dx + dz * dz < 65 * 65) {
+                            wp.done = true; g.have++;
+                            playSfx('checkpoint', 0.7);
+                            showMsg('🏁 航点 ' + g.have + '/' + g.need, 1000);
+                        }
+                    }
+                    if (g.have >= g.need) return finishLevel(true);
+                    if (g.timeLeft <= 0) return finishLevel(false, '时间到 · ' + g.have + '/' + g.need + ' 航点');
+                    setLevelHud('航点 ' + g.have + '/' + g.need + ' · ' + Math.max(0, Math.ceil(g.timeLeft)) + 's');
+                } else if (g.type === 'drift') {
+                    g.timeLeft -= dt;
+                    var d = player.driftScore - g.lastDrift;
+                    if (d > 0) g.have += d;
+                    g.lastDrift = player.driftScore;
+                    if (g.have >= g.need) return finishLevel(true);
+                    if (g.timeLeft <= 0) return finishLevel(false, '时间到 · 漂移分 ' + Math.round(g.have) + '/' + g.need);
+                    setLevelHud('漂移 ' + Math.round(g.have) + '/' + g.need + ' · ' + Math.max(0, Math.ceil(g.timeLeft)) + 's');
+                } else if (g.type === 'speed') {
+                    g.timeLeft -= dt;
+                    var kmh = Math.abs(player.speed);
+                    if (kmh > g.have) g.have = kmh;
+                    if (g.have >= g.need) return finishLevel(true);
+                    if (g.timeLeft <= 0) return finishLevel(false, '时间到 · 极速 ' + Math.round(g.have) + '/' + g.need + ' km/h');
+                    setLevelHud('极速 ' + Math.round(g.have) + '/' + g.need + ' · ' + Math.max(0, Math.ceil(g.timeLeft)) + 's');
+                }
+            }
+
+            function finishLevel(win, reason) {
+                var g = levelGoal;
+                if (!g) return;
+                levelGoal = null;
+                gameActive = false;
+                gameFinished = true;
+                var chip = document.getElementById('level-chip');
+                if (chip) chip.style.display = 'none';
+                var reward = 0;
+                if (win) {
+                    reward = g.reward;
+                    career.credits += reward;
+                    if (g.n && g.n >= (career.levelMax || 1)) career.levelMax = Math.min(LEVEL_TOTAL, g.n + 1);
+                    addCareerXp(25 + Math.min(60, Math.floor((g.n || 10) / 2)));
+                    saveCareer();
+                    refreshHomeStats();
+                    showMsg('🏁 关卡通过！+' + reward + ' CR', 5000);
+                    playSfx('victory', 0.9);
+                } else {
+                    showMsg('❌ 挑战失败：' + (reason || ''), 4000);
+                    playSfx('defeat', 0.8);
+                }
+                lastLevelRetry = g.n ? (function(nn) { return function() { startLevel(nn); }; })(g.n) : null;
+                var lr = document.getElementById('level-result');
+                if (lr) {
+                    document.getElementById('lr-title').textContent = win ? '🏁 关卡通过！' : '💥 挑战失败';
+                    document.getElementById('lr-body').innerHTML =
+                        '<div style="text-align:center;font-size:1rem;color:#dfeaff;">' + g.name + '</div>' +
+                        '<div style="text-align:center;font-size:0.92rem;margin-top:10px;color:' + (win ? '#9dffce' : '#ff9a9a') + ';">' +
+                        (win ? '奖励 +' + reward + ' CR · 解锁进度 ' + Math.min(100, Math.max(0, (career.levelMax || 1) - 1)) + ' / 100'
+                             : (reason || '')) + '</div>';
+                    (function(el) { setTimeout(function() { el.classList.add('open'); }, 500); })(lr);
+                }
+            }
+
+            function startLevel(n) {
+                pendingLevel = levelConfig(n);
+                closeHomePanels();
+                startGame('level');
+            }
+
+            function startChallenge(type) {
+                var t = type === 'drag' ? 'sprint' : type;
+                var cfg = { id: 0, type: t, straight: (type === 'drag'),
+                    name: type === 'drag' ? '直线加速 · 0-840m'
+                        : type === 'time' ? '计时赛 · 分秒必争'
+                        : type === 'drift' ? '漂移赛 · 滑行积分' : '极速挑战 · 拉极速',
+                    reward: 500 };
+                if (t === 'sprint') { cfg.wps = 6; cfg.time = type === 'drag' ? 70 : 95; }
+                else if (t === 'time') { cfg.wps = 8; cfg.time = 100; }
+                else if (t === 'drift') { cfg.need = 900; cfg.time = 180; }
+                else { cfg.need = 170; cfg.time = 150; }
+                pendingLevel = cfg;
+                closeHomePanels();
+                startGame('level');
+            }
+
+            function closeHomePanels() {
+                var ids = ['level-panel', 'shop-panel', 'lottery-panel', 'level-result'];
+                for (var i = 0; i < ids.length; i++) {
+                    var el = document.getElementById(ids[i]);
+                    if (el) el.classList.remove('open');
+                }
+            }
+
+            function openLevelPanel() {
+                closeHomePanels();
+                var unlocked = Math.min(LEVEL_TOTAL, career.levelMax || 1);
+                document.getElementById('lv-unlocked').textContent = unlocked;
+                document.getElementById('lv-credits').textContent = career.credits;
+                var grid = document.getElementById('level-grid');
+                var html = '';
+                for (var i = 1; i <= LEVEL_TOTAL; i++) {
+                    var cls = i < unlocked ? 'done' : (i === unlocked ? 'open' : 'locked');
+                    html += '<div class="lv-cell ' + cls + '" data-lv="' + i + '">' + i + '</div>';
+                }
+                grid.innerHTML = html;
+                document.getElementById('level-panel').classList.add('open');
+                playSfx('ui', 0.5);
+            }
+
+            var SHOP_SKINS = [
+                { id: 'crimson',  name: '烈焰红',   color: '#e02424', price: 600,  pattern: 'flame_paint' },
+                { id: 'ocean',    name: '深海蓝',   color: '#1f5fd0', price: 600,  pattern: null },
+                { id: 'venom',    name: '毒液绿',   color: '#28d06a', price: 800,  pattern: 'race_stripes' },
+                { id: 'sunset',   name: '落日橙',   color: '#ff7a1a', price: 700,  pattern: null },
+                { id: 'ghost',    name: '幽灵白',   color: '#f2f4f8', price: 600,  pattern: null },
+                { id: 'midnight', name: '午夜紫',   color: '#7a2fd0', price: 900,  pattern: null },
+                { id: 'gold',     name: '鎏金',     color: '#e8b53a', price: 1500, pattern: 'race_stripes' },
+                { id: 'camo',     name: '丛林迷彩', color: '#5a7a3a', price: 1200, pattern: 'camo_craft' },
+                { id: 'flame',    name: '烈焰纹',   color: '#d04a10', price: 1600, pattern: 'flame_paint' },
+                { id: 'mono',     name: '哑光黑',   color: '#26282e', price: 1000, pattern: null },
+                { id: 'ice',      name: '冰晶白',   color: '#cfe6ff', price: 1000, pattern: 'race_stripes' },
+                { id: 'rose',     name: '玫瑰金',   color: '#e08a9a', price: 1300, pattern: null },
+                { id: 'violet',   name: '电光紫',   color: '#b03ae0', price: 1400, pattern: 'flame_paint' },
+                { id: 'sand',     name: '沙漠黄',   color: '#d0a040', price: 700,  pattern: 'camo_craft' },
+                { id: 'jade',     name: '翡翠绿',   color: '#20b090', price: 1100, pattern: null },
+                { id: 'blood',    name: '暗夜红',   color: '#8a1020', price: 1200, pattern: 'race_stripes' },
+                { id: 'sky',      name: '天空蓝',   color: '#5ab0f0', price: 800,  pattern: null },
+                { id: 'carbon',   name: '碳纤黑',   color: '#1a1c22', price: 2000, pattern: 'camo_craft' },
+                { id: 'aurora',   name: '极光',     color: '#50e0c0', price: 2500, pattern: 'flame_paint' },
+                { id: 'horizon',  name: '地平线限定', color: '#ff4a00', price: 5000, pattern: 'race_stripes' }
+            ];
+            function skinById(id) {
+                for (var i = 0; i < SHOP_SKINS.length; i++) if (SHOP_SKINS[i].id === id) return SHOP_SKINS[i];
+                return null;
+            }
+            function openShopPanel() {
+                closeHomePanels();
+                document.getElementById('shop-credits').textContent = career.credits;
+                var owned = career.ownedSkins || [];
+                var eq = career.equippedSkin || '';
+                var html = '';
+                for (var i = 0; i < SHOP_SKINS.length; i++) {
+                    var s = SHOP_SKINS[i];
+                    var has = owned.indexOf(s.id) >= 0;
+                    var isEq = eq === s.id;
+                    var btn = isEq ? '<button class="skin-btn equipped" disabled>✓ 已装备</button>'
+                        : has ? '<button class="skin-btn owned" data-skin="' + s.id + '" data-act="equip">装备</button>'
+                        : '<button class="skin-btn" data-skin="' + s.id + '" data-act="buy">' + s.price + ' CR</button>';
+                    html += '<div class="skin-card"><div class="skin-sw" style="background:' + s.color + ';"></div>' +
+                        '<div class="skin-name">' + s.name + '</div>' +
+                        '<div class="skin-price">' + (has ? '已拥有' : s.price + ' CR') + '</div>' + btn + '</div>';
+                }
+                document.getElementById('shop-list').innerHTML = html;
+                document.getElementById('shop-panel').classList.add('open');
+                playSfx('ui', 0.5);
+            }
+
+            var lotCells = [], lotSpinning = false, lotAngle = 0;
+            function drawLottery(angle) {
+                var c = document.getElementById('lot-canvas');
+                if (!c || !c.getContext) return;
+                var g = c.getContext('2d'), cx = 150, cy = 150, R = 140;
+                g.clearRect(0, 0, 300, 300);
+                var cols = ['#2f6fd8', '#d0451f', '#2a9a5a', '#8a45c9', '#c9a020', '#1f8a9a',
+                            '#c93a7a', '#4a5ad0', '#3a9a3a', '#a06020', '#6a3ad0', '#a02060'];
+                for (var i = 0; i < 12; i++) {
+                    var a0 = angle + i * Math.PI / 6, a1 = a0 + Math.PI / 6;
+                    g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, R, a0, a1); g.closePath();
+                    g.fillStyle = cols[i % 12]; g.fill();
+                    g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = 1.5; g.stroke();
+                    g.save(); g.translate(cx, cy); g.rotate(a0 + Math.PI / 12);
+                    g.fillStyle = '#fff'; g.font = '800 13px "Segoe UI", sans-serif';
+                    g.textAlign = 'right'; g.textBaseline = 'middle';
+                    g.fillText('第' + lotCells[i] + '关', R - 10, 0);
+                    g.restore();
+                }
+                g.beginPath(); g.arc(cx, cy, 26, 0, Math.PI * 2);
+                g.fillStyle = '#111827'; g.fill();
+                g.strokeStyle = '#ffd257'; g.lineWidth = 3; g.stroke();
+                g.fillStyle = '#ffd257'; g.font = '800 17px sans-serif';
+                g.textAlign = 'center'; g.textBaseline = 'middle';
+                g.fillText('🎯', cx, cy + 1);
+                g.beginPath();
+                g.moveTo(cx + R + 10, cy); g.lineTo(cx + R - 16, cy - 13); g.lineTo(cx + R - 16, cy + 13);
+                g.closePath(); g.fillStyle = '#fff'; g.fill();
+                g.strokeStyle = '#111'; g.lineWidth = 2; g.stroke();
+            }
+            function openLotteryPanel() {
+                closeHomePanels();
+                document.getElementById('lot-credits').textContent = career.credits;
+                if (!lotCells.length) {
+                    for (var i = 0; i < 12; i++) lotCells.push(1 + Math.floor(Math.random() * LEVEL_TOTAL));
+                    drawLottery(0);
+                }
+                document.getElementById('lottery-panel').classList.add('open');
+                playSfx('ui', 0.5);
+            }
+
+            document.getElementById('menu-timer').addEventListener('click', function() { startChallenge('time'); });
+            document.getElementById('menu-drag').addEventListener('click', function() { startChallenge('drag'); });
+            document.getElementById('menu-drift').addEventListener('click', function() { startChallenge('drift'); });
+            document.getElementById('menu-speed').addEventListener('click', function() { startChallenge('speed'); });
+            document.getElementById('menu-level').addEventListener('click', openLevelPanel);
+            document.getElementById('menu-shop').addEventListener('click', openShopPanel);
+            document.getElementById('menu-lottery').addEventListener('click', openLotteryPanel);
+
+            document.getElementById('level-grid').addEventListener('click', function(e) {
+                var cell = e.target.closest ? e.target.closest('.lv-cell') : null;
+                if (!cell) return;
+                var n = +cell.getAttribute('data-lv');
+                if (n > (career.levelMax || 1)) {
+                    playSfx('deny', 0.7);
+                    showMsg('🔒 先通过第 ' + (career.levelMax || 1) + ' 关', 2000);
+                    return;
+                }
+                startLevel(n);
+            });
+
+            document.getElementById('shop-list').addEventListener('click', function(e) {
+                var btn = e.target.closest ? e.target.closest('.skin-btn') : null;
+                if (!btn || btn.disabled) return;
+                var id = btn.getAttribute('data-skin');
+                var s = skinById(id);
+                if (!s) return;
+                var owned = career.ownedSkins || [];
+                if (btn.getAttribute('data-act') === 'equip' || owned.indexOf(id) >= 0) {
+                    career.equippedSkin = id;
+                    saveCareer();
+                    playSfx('ui', 0.6);
+                    showMsg('已装备：' + s.name + '（下一次进入游戏生效）', 2500);
+                    openShopPanel();
+                    return;
+                }
+                if (career.credits < s.price) {
+                    playSfx('deny', 0.8);
+                    showMsg('CR 不足，还差 ' + (s.price - career.credits) + ' CR', 2200);
+                    return;
+                }
+                career.credits -= s.price;
+                owned.push(id);
+                career.ownedSkins = owned;
+                career.equippedSkin = id;
+                saveCareer();
+                refreshHomeStats();
+                playSfx('purchase', 0.9);
+                showMsg('购入并装备：' + s.name + '！', 2600);
+                openShopPanel();
+            });
+
+            document.getElementById('lot-spin').addEventListener('click', function() {
+                if (lotSpinning) return;
+                if (career.credits < 500) {
+                    playSfx('deny', 0.8);
+                    showMsg('CR 不足 500（可过关/漂移赚取）', 2400);
+                    return;
+                }
+                career.credits -= 500;
+                saveCareer();
+                document.getElementById('lot-credits').textContent = career.credits;
+                lotSpinning = true;
+                playSfx('spin', 0.9);
+                var target = Math.floor(Math.random() * 12);
+                var startA = lotAngle;
+                var finalA = -target * Math.PI / 6 - Math.PI / 12 + Math.PI * 2 * 6;
+                var t0 = performance.now(), dur = 3200;
+                (function anim(now) {
+                    var p = Math.min(1, (now - t0) / dur);
+                    var e = 1 - Math.pow(1 - p, 3);
+                    lotAngle = startA + (finalA - startA) * e;
+                    drawLottery(lotAngle);
+                    if (p < 1) { requestAnimationFrame(anim); return; }
+                    lotSpinning = false;
+                    var pick = lotCells[target];
+                    document.getElementById('lot-result').textContent = '🎉 抽中第 ' + pick + ' 关！1.5 秒后开打';
+                    playSfx('victory', 0.85);
+                    setTimeout(function() { startLevel(pick); }, 1500);
+                })(performance.now());
+            });
+
+            document.getElementById('lr-retry').addEventListener('click', function() {
+                document.getElementById('level-result').classList.remove('open');
+                if (lastLevelRetry) lastLevelRetry();
+                else { closeHomePanels(); openLevelPanel(); }
+            });
+            document.getElementById('lr-home').addEventListener('click', function() {
+                closeHomePanels();
+                document.getElementById('home-screen').classList.remove('hidden');
+                gameActive = false;
+                refreshHomeStats();
+            });
+
+            (function() {
+                var btn = document.getElementById('set-musicon');
+                var val = document.getElementById('set-musicon-val');
+                function sync() {
+                    var on = SET.musicOn !== false;
+                    if (btn) btn.textContent = on ? '开' : '关';
+                    if (val) val.textContent = on ? '播放中' : '已关闭';
+                }
+                sync();
+                if (btn) btn.addEventListener('click', function() {
+                    SET.musicOn = !(SET.musicOn !== false);
+                    saveSettings();
+                    sync();
+                    if (!SET.musicOn) { stopBgmSrc(); bgmKey = null; playSfx('ui', 0.4); }
+                    else { bgmWant = ''; playSfx('ui', 0.5); }
+                });
+            })();
+
+            (function() {
+                var btn = document.getElementById('set-adapt');
+                var val = document.getElementById('set-adapt-val');
+                function sync() {
+                    var on = SET.adapt !== false;
+                    if (btn) btn.textContent = on ? '开' : '关';
+                    if (val) val.textContent = on ? '自动保 60fps' : '固定画质';
+                }
+                sync();
+                if (btn) btn.addEventListener('click', function() {
+                    SET.adapt = !(SET.adapt !== false);
+                    saveSettings(); sync(); playSfx('ui', 0.5);
+                    perfReset();
+                });
+            })();
+
+            document.getElementById('menu-eliminator').addEventListener('click', function() {
+                startGame('eliminator');
+            });
+            document.getElementById('menu-ranked').addEventListener('click', function() {
+                startGame('eliminator', true);
+            });
+            document.getElementById('menu-free').addEventListener('click', function() {
+                startGame('freeroam');
+            });
+            document.getElementById('menu-online').addEventListener('click', function() {
+                document.getElementById('online-modal').classList.add('open');
+            });
+            document.getElementById('menu-keybind').addEventListener('click', function() {
+                document.getElementById('home-screen').classList.add('hidden');
+                document.getElementById('keybind-panel').classList.add('open');
+            });
+
+            function startGame(mode, ranked) {
+                preloadModelTextures();
+                gameMode = mode;
+                rankedMatch = !!ranked;
+                matchKills = 0;
+                matchStartTime = Date.now();
+                setFreeAllCars(mode === 'freeroam');
+                var readyNow = (worldGenState.done && postAssetsReady);
+                if (readyNow) document.getElementById('home-screen').classList.add('hidden');
+                career.races++;
+                saveCareer();
+                resumeAudio();
+                playSfx('engine_start', 0.7);
+                function begin() {
+                    if (worldGenState.done && postAssetsReady) {
+                        document.getElementById('home-screen').classList.add('hidden');
+                        init(mode);
+                        gameActive = true;
+                    } else {
+                        if (fhLoadEl) {
+                            fhLoadEl.classList.remove('done');
+                            var pct = Math.round((worldGenState.gy / GRID_RES) * 100);
+                            fhLoadEl.textContent = worldGenState.done
+                                ? '加载赛道资源…'
+                                : '正在生成开放世界… ' + pct + '%';
+                        }
+                        setTimeout(begin, 80);
+                    }
+                }
+                begin();
+            }
+
+            function init(mode) {
+                player.x = 0; player.z = 0;
+                player.y = getTerrainHeight(0, 0);
+                player.smoothY = player.y;
+                player.lastGroundY = player.y;
+                player.angle = 0; player.speed = 0;
+                player.level = 1; player.alive = true; player.inH2H = false;
+                player.pitchAngle = 0; player.rollAngle = 0;
+                player.vy = 0; player.airborne = false; player.airborneTime = 0;
+                player.suspension = 0; player.suspensionVel = 0;
+                player.wheelSpin = 0;
+                player.engineRPM = 0; player.gear = 1;
+                player.slip = 0;
+                player.precheckSlope = 0; player.precheckWarning = false;
+                applyLevel(1, 0);
+
+                if (mode === 'eliminator') {
+                    opponents = [];
+                    for (var i = 0; i < TOTAL_OPP; i++) spawnOpponent(i);
+                    aliveCount = TOTAL_OPP + 1;
+                    gameFinished = false;
+
+                    zone.cx = 0; zone.cz = 0;
+                    zone.radius = WORLD_SIZE * 0.85;
+                    zone.targetRadius = WORLD_SIZE * 0.85;
+                    zone.stage = 1;
+                    zone.stageTimer = 0;
+                    zone.active = true;
+                    zone.outsideTimeLeft = OUTSIDE_LIMIT;
+
+                    finalShowdown.active = false;
+                    finalShowdown.triggered = false;
+                    finalShowdown.finished = false;
+
+                    h2h.active = false;
+                    h2h.countdownActive = false;
+                    h2h.opponent = null;
+
+                    document.getElementById('final-banner').classList.remove('active');
+                    document.getElementById('final-progress').classList.remove('active');
+                } else {
+                    opponents = [];
+                    aliveCount = 1;
+                    gameFinished = false;
+                    zone.active = false;
+                    finalShowdown.active = false;
+                    finalShowdown.triggered = false;
+                }
+
+                drops = [];
+                var dropCount = 40;
+                for (var j = 0; j < dropCount; j++) {
+                    var dx = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
+                    var dz = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
+                    drops.push({
+                        x: dx, z: dz,
+                        y: getTerrainHeight(dx, dz),
+                        level: 1 + Math.floor(Math.random() * 14),
+                        collected: false
+                    });
+                }
+
+                particles = [];
+                skidMarks = [];
+                camShake = 0;
+                if (!mmBase && worldGenState.done) buildMinimapBase();
+
+                updateAliveUI();
+                document.getElementById('h2h-bar').classList.remove('active');
+                document.getElementById('h2h-countdown').classList.remove('active');
+                document.getElementById('zone-val').textContent = '安全';
+                document.getElementById('zone-val').style.color = '#ffaa00';
+
+                camX = player.x;
+                camZ = player.z;
+                camY = player.y + 6;
+
+                showMsg(mode === 'eliminator' ? '淘汰之王' : '自由驾驶', 1500);
+            }
+
+            function spawnOpponent(index) {
+                var lv = 1 + Math.floor(Math.random() * 15);
+                var variant = index % 2;
+                var pack = getCarByLevel(lv, variant);
+                var ox, oz, tries = 0;
+                do {
+                    ox = (Math.random() - 0.5) * WORLD_SIZE * 1.5;
+                    oz = (Math.random() - 0.5) * WORLD_SIZE * 1.5;
+                    tries++;
+                } while (isOnMountain(ox, oz) && tries < 10);
+
+                opponents.push({
+                    x: ox, z: oz, y: getTerrainHeight(ox, oz),
+                    angle: Math.random() * Math.PI * 2,
+                    speed: 0, level: lv,
+                    maxSpeed: Math.min(pack.spd * (0.7 + Math.random() * 0.2), pack.spd * 0.85),
+                    accel: pack.acc * (0.6 + Math.random() * 0.25),
+                    alive: true, inH2H: false,
+                    name: '对手' + (index + 1),
+                    color: OPP_COLORS[index % OPP_COLORS.length],
+                    carConfig: pack,
+                    targetX: (Math.random() - 0.5) * WORLD_SIZE,
+                    targetZ: (Math.random() - 0.5) * WORLD_SIZE,
+                    retargetTimer: 3 + Math.random() * 5,
+                    aiFightTimer: Math.random() * 2 + 1
+                });
+            }
+
+            function applyLevel(lv, variant) {
+                if (lv < 1) lv = 1;
+                if (lv > 15) lv = 15;
+                var p = getCarByLevel(lv, variant || 0);
+                player.level = lv;
+                player.maxSpeed = p.spd;
+                player.accel = p.acc;
+                player.steer = p.str;
+                player.color = p.color;
+                player.carConfig = p;
+                var lvEl = document.getElementById('car-val');
+                lvEl.textContent = 'Lv.' + lv + ' ' + (p.name || '');
+                lvEl.style.color = lv >= 13 ? '#ff6ad5' : lv >= 10 ? '#ffd257' : lv >= 7 ? '#7fd4ff' : '';
+                document.getElementById('car-chip').style.borderColor =
+                    lv >= 13 ? 'rgba(255,106,213,0.65)' : lv >= 10 ? 'rgba(255,210,87,0.65)' : '';
+                netSyncLevel();
+            }
+
+            function resetGame() {
+                if (gameMode === 'eliminator') {
+                    init('eliminator');
+                } else {
+                    init('freeroam');
+                }
+                gameActive = true;
+            }
+
+            function updateAliveUI() {
+                document.getElementById('alive-val').textContent = aliveCount;
+            }
+
+            var statusTimer = null;
+            function showMsg(text, dur) {
+                if (dur === undefined) dur = 1800;
+                var el = document.getElementById('status-message');
+                el.textContent = text;
+                el.style.opacity = '1';
+                if (statusTimer) clearTimeout(statusTimer);
+                if (dur > 0) {
+                    statusTimer = setTimeout(function() { el.style.opacity = '0'; }, dur);
+                }
+            }
+
+            function spawnParticles(x, z, y, terrainType, intensity, kind) {
+                if (particles.length > 140) return;
+                if (W15m) {
+                    var _mi = w15Idx(x, z);
+                    if (W15m[_mi] > 72 && (terrainType === 'grass' || terrainType === 'dirt')) terrainType = 'mud';
+                    else if (W15r && W15r[_mi] < 165 && terrainType !== 'water' && terrainType !== 'snow') terrainType = 'water';
+                }
+                var count = Math.floor(2 + intensity * 5);
+                var colors = {
+                    mud: ['rgba(96,74,48,', 'rgba(78,60,38,'],
+                    dirt: ['rgba(140,110,70,', 'rgba(120,90,50,'],
+                    sand: ['rgba(200,170,100,', 'rgba(180,150,80,'],
+                    snow: ['rgba(240,250,255,', 'rgba(200,220,240,'],
+                    grass: ['rgba(80,120,60,', 'rgba(60,100,40,'],
+                    asphalt: ['rgba(100,100,100,', 'rgba(80,80,80,'],
+                    mountain: ['rgba(90,70,50,', 'rgba(70,50,30,'],
+                    hill: ['rgba(70,110,50,', 'rgba(50,90,30,'],
+                    plateau: ['rgba(130,110,70,', 'rgba(110,90,50,'],
+                    water: ['rgba(210,238,255,', 'rgba(160,210,240,']
+                };
+                var c = colors[terrainType] || colors.asphalt;
+                if (kind === 'splash') {
+                    var spcount = Math.floor(8 + intensity * 16);
+                    for (var wi = 0; wi < spcount; wi++) {
+                        var wAng = Math.random() * Math.PI * 2;
+                        var wPow = (0.25 + Math.random() * 0.75) * (1 + intensity);
+                        particles.push({
+                            x: x + Math.cos(wAng) * (0.5 + Math.random() * 2.5),
+                            z: z + Math.sin(wAng) * (0.5 + Math.random() * 2.5),
+                            y: y + 0.2 + Math.random() * 0.6,
+                            vx: Math.cos(wAng) * 0.34 * wPow,
+                            vy: 0.30 + Math.random() * 0.55 * wPow,
+                            vz: Math.sin(wAng) * 0.34 * wPow,
+                            life: 1.0,
+                            decay: 0.018 + Math.random() * 0.02,
+                            size: 1.4 + Math.random() * 2.6,
+                            grow: 1.1 + Math.random(),
+                            kind: 'dust',
+                            color: Math.random() < 0.7 ? 'rgba(225,245,255,' : 'rgba(170,215,240,'
+                        });
+                    }
+                    return;
+                }
+                if (kind === 'spark') {
+                    var scount = Math.floor(4 + intensity * 9);
+                    for (var si = 0; si < scount; si++) {
+                        particles.push({
+                            x: x + (Math.random() - 0.5) * 1.2,
+                            z: z + (Math.random() - 0.5) * 1.2,
+                            y: y + 0.3 + Math.random() * 1.2,
+                            vx: (Math.random() - 0.5) * 0.9 * (1 + intensity),
+                            vy: 0.12 + Math.random() * 0.42 * (1 + intensity),
+                            vz: (Math.random() - 0.5) * 0.9 * (1 + intensity),
+                            life: 1.0,
+                            decay: 0.035 + Math.random() * 0.045,
+                            size: 0.7 + Math.random() * 1.3,
+                            grow: 0,
+                            kind: 'spark',
+                            color: Math.random() < 0.5 ? 'rgba(255,225,130,' : 'rgba(255,150,50,'
+                        });
+                    }
+                    return;
+                }
+                for (var i = 0; i < count; i++) {
+                    var spread = 1.5 + intensity * 1.5;
+                    particles.push({
+                        x: x + (Math.random() - 0.5) * spread,
+                        z: z + (Math.random() - 0.5) * spread,
+                        y: y + Math.random() * 0.3,
+                        vx: (Math.random() - 0.5) * 0.22 * (1 + intensity),
+                        vy: 0.05 + Math.random() * 0.13 * (1 + intensity),
+                        vz: (Math.random() - 0.5) * 0.22 * (1 + intensity),
+                        life: 1.0,
+                        decay: 0.013 + Math.random() * 0.016,
+                        size: 1.8 + Math.random() * 3 + intensity * 2,
+                        grow: 1.5 + Math.random() * 1.6,
+                        kind: 'dust',
+                        color: c[Math.floor(Math.random() * c.length)]
+                    });
+                }
+            }
+
+            function updateParticles(dt) {
+                for (var i = particles.length - 1; i >= 0; i--) {
+                    var p = particles[i];
+                    var drag = Math.pow(p.kind === 'spark' ? 0.975 : 0.93, dt * 60);
+                    p.vx *= drag;
+                    p.vz *= drag;
+                    p.x += p.vx * dt * 60;
+                    p.z += p.vz * dt * 60;
+                    p.y += p.vy * dt * 60;
+                    p.vy -= (p.kind === 'spark' ? 0.022 : 0.004) * dt * 60;
+                    if (p.kind !== 'spark' && p.vy < -0.03) p.vy = -0.03;
+                    p.life -= p.decay * dt * 60;
+                    if (p.life <= 0) {
+                        particles.splice(i, 1);
+                    }
+                }
+                for (var j = skidMarks.length - 1; j >= 0; j--) {
+                    skidMarks[j].life -= dt * 0.045;
+                    if (skidMarks[j].life <= 0) skidMarks.splice(j, 1);
+                }
+                if (camShake > 0) {
+                    camShake -= dt * 2.6;
+                    if (camShake < 0) camShake = 0;
+                }
+            }
+
+            var peer = null;
+            var isHost = false;
+            var myRoomId = '';
+            var myPeerId = '';
+            var dataConnections = [];
+            var hostConnection = null;
+            var remotePlayers = new Map();
+            var onlineConnected = false;
+
+            var onlineModal = document.getElementById('online-modal');
+            var onlineLog = document.getElementById('online-log');
+            var onlineRoomInfo = document.getElementById('online-room-info');
+            var roomIdInput = document.getElementById('room-id-input');
+
+            function logOnline(msg) {
+                var time = new Date().toLocaleTimeString();
+                onlineLog.innerHTML = '[' + time + '] ' + msg + '<br>' + onlineLog.innerHTML;
+                while (onlineLog.children.length > 10) onlineLog.removeChild(onlineLog.lastChild);
+            }
+
+            function updateOnlineUI() {
+                var modeEl = document.getElementById('online-mode');
+                var rowEl = document.getElementById('online-mode-row');
+                var waitEl = document.getElementById('online-mode-wait');
+                var fpsEl2 = document.getElementById('online-fps');
+                if (myRoomId && onlineConnected) {
+                    onlineRoomInfo.textContent = '房间: ' + myRoomId + ' · ' + (isHost ? '主机' : '客户端') + ' · ' + remotePlayers.size + ' 名远程玩家';
+                    onlineRoomInfo.classList.add('show');
+                } else {
+                    onlineRoomInfo.classList.remove('show');
+                }
+                if (modeEl) modeEl.style.display = onlineConnected ? 'flex' : 'none';
+                if (rowEl) rowEl.style.display = isHost ? 'flex' : 'none';
+                if (waitEl) waitEl.style.display = (!isHost && onlineConnected) ? 'block' : 'none';
+                if (fpsEl2) fpsEl2.style.display = (!isHost && onlineConnected) ? 'block' : 'none';
+                document.getElementById('create-room-btn').disabled = onlineConnected;
+                document.getElementById('join-room-btn').disabled = onlineConnected;
+            }
+
+            function generateRoomId() {
+                return Math.random().toString(36).substr(2, 6).toUpperCase();
+            }
+
+            function createRemotePlayerMesh(peerId, level, plate, color) {
+                if (remotePlayers.has(peerId)) {
+                    var exist = remotePlayers.get(peerId);
+                    if (plate !== undefined) exist.plate = sanitizePlate(plate);
+                    if (color !== undefined && typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color)) exist.color = color;
+                    return;
+                }
+                var lv = Math.min(Math.max(1, +level || 1), 15);
+                var pack = getCarByLevel(lv, remotePlayers.size % 2);
+                remotePlayers.set(peerId, {
+                    x: (Math.random() - 0.5) * 60,
+                    z: (Math.random() - 0.5) * 60,
+                    y: getTerrainHeight(0, 0),
+                    angle: 0, level: lv,
+                    alive: true,
+                    plate: sanitizePlate(plate),
+                    color: (typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color)) ? color : OPP_COLORS[remotePlayers.size % OPP_COLORS.length],
+                    carConfig: pack,
+                    _lastStateT: 0, _lastX: 0, _lastZ: 0, _msgWindow: 0, _msgCount: 0
+                });
+                updateOnlineUI();
+            }
+
+            var AC_MAX_STATE_PER_SEC = 40;
+            var AC_MAX_STEP = 160;
+            function sanitizeStateMsg(data) {
+                if (typeof data.x !== 'number' || typeof data.z !== 'number' || typeof data.angle !== 'number') return false;
+                if (!isFinite(data.x) || !isFinite(data.z) || !isFinite(data.angle)) return false;
+                var lim = WORLD_SIZE / 2 + 600;
+                if (Math.abs(data.x) > lim || Math.abs(data.z) > lim) return false;
+                data.angle = ((data.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+                if (data.level !== undefined) {
+                    var lv = +data.level;
+                    if (!isFinite(lv)) return false;
+                    data.level = Math.min(15, Math.max(1, Math.round(lv)));
+                }
+                if (data.plate !== undefined) data.plate = sanitizePlate(data.plate);
+                if (data.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(String(data.color))) data.color = undefined;
+                return true;
+            }
+            function rateLimitOk(p) {
+                var now = Date.now();
+                if (now - p._msgWindow > 1000) { p._msgWindow = now; p._msgCount = 0; }
+                p._msgCount++;
+                return p._msgCount <= AC_MAX_STATE_PER_SEC;
+            }
+            function movementOk(p, data) {
+                if (!p._lastStateT) {
+                    p._lastStateT = Date.now(); p._lastX = data.x; p._lastZ = data.z;
+                    return true;
+                }
+                var dt = (Date.now() - p._lastStateT) / 1000;
+                p._lastStateT = Date.now();
+                if (dt <= 0) return true;
+                var dx = data.x - p._lastX, dz = data.z - p._lastZ;
+                var dist = Math.sqrt(dx * dx + dz * dz);
+                p._lastX = data.x; p._lastZ = data.z;
+                return dist <= Math.max(AC_MAX_STEP, 130 * dt + 40);
+            }
+
+            function removeRemotePlayer(peerId) {
+                remotePlayers.delete(peerId);
+                updateOnlineUI();
+            }
+
+            function broadcastToPeers(data) {
+                var json = JSON.stringify(data);
+                if (isHost) {
+                    dataConnections.forEach(function(conn) {
+                        if (conn.open) {
+                            try { conn.send(json); } catch (e) {}
+                        }
+                    });
+                } else if (hostConnection && hostConnection.open) {
+                    try { hostConnection.send(json); } catch (e) {}
+                }
+            }
+
+            function relayToOthers(data, excludeConn) {
+                if (!isHost) return;
+                var json = JSON.stringify(data);
+                dataConnections.forEach(function(conn) {
+                    if (conn !== excludeConn && conn.open) {
+                        try { conn.send(json); } catch (e) {}
+                    }
+                });
+            }
+
+            function handlePeerMessage(data, fromConn) {
+                if (!data || typeof data.type !== 'string' || data.type.length > 24) return;
+                switch (data.type) {
+                    case 'hello':
+                        if (typeof data.peerId !== 'string' || data.peerId.length > 64) return;
+                        createRemotePlayerMesh(data.peerId, data.level, data.plate, data.color);
+                        if (isHost) {
+                            dataConnections.forEach(function(c) {
+                                if (c.peer !== data.peerId && c.open) {
+                                    var rp = remotePlayers.get(c.peer);
+                                    try {
+                                        c.send(JSON.stringify({
+                                            type: 'hello',
+                                            peerId: c.peer,
+                                            level: rp ? rp.level : 1,
+                                            plate: rp ? rp.plate : '',
+                                            color: rp ? rp.color : undefined
+                                        }));
+                                    } catch (e) {}
+                                }
+                            });
+                            relayToOthers({ type: 'hello', peerId: data.peerId, level: data.level, plate: data.plate, color: data.color }, fromConn);
+                        }
+                        break;
+                    case 'state':
+                        if (typeof data.peerId !== 'string' || data.peerId.length > 64) return;
+                        if (!remotePlayers.has(data.peerId)) return;
+                        if (!sanitizeStateMsg(data)) return;
+                        var p = remotePlayers.get(data.peerId);
+                        if (!rateLimitOk(p)) return;
+                        if (!movementOk(p, data)) return;
+                        p.x = data.x; p.z = data.z; p.angle = data.angle;
+                        p.y = getTerrainHeight(data.x, data.z);
+                        if (data.level) {
+                            p.level = data.level;
+                            p.carConfig = getCarByLevel(Math.min(15, data.level), 0);
+                        }
+                        if (data.plate !== undefined) p.plate = data.plate;
+                        if (data.color !== undefined) p.color = data.color;
+                        if (isHost && fromConn) relayToOthers(data, fromConn);
+                        break;
+                    case 'leave':
+                        if (typeof data.peerId !== 'string') return;
+                        removeRemotePlayer(data.peerId);
+                        if (isHost && fromConn) relayToOthers(data, fromConn);
+                        break;
+                    case 'eliminated':
+                        if (typeof data.peerId !== 'string') return;
+                        if (remotePlayers.has(data.peerId)) remotePlayers.get(data.peerId).alive = false;
+                        if (isHost && fromConn) relayToOthers(data, fromConn);
+                        break;
+                    case 'start':
+                        if (isHost || typeof data.mode !== 'string') break;
+                        var smode = data.mode === 'freeroam' ? 'freeroam' : 'eliminator';
+                        stopLobbyScan();
+                        if (!(gameActive && gameMode === smode)) startGame(smode, !!data.ranked);
+                        onlineModal.classList.remove('open');
+                        logOnline('主机已开局: ' + (smode === 'freeroam' ? '自由驾驶' : '淘汰之王'));
+                        break;
+                }
+            }
+
+            function setupConnection(conn) {
+                conn.on('open', function() {
+                    onlineConnected = true;
+                    updateOnlineUI();
+                    try {
+                        conn.send(JSON.stringify({
+                            type: 'hello',
+                            peerId: myPeerId,
+                            level: player.level,
+                            plate: SET.plate,
+                            color: player.customColor || player.color
+                        }));
+                    } catch (e) {}
+                    if (isHost) dataConnections.push(conn);
+                    if (isHost && gameActive) {
+                        try { conn.send(JSON.stringify({ type: 'start', mode: gameMode, ranked: !!rankedMatch })); } catch (e) {}
+                    }
+                });
+                conn.on('data', function(data) {
+                    var msg;
+                    try { msg = typeof data === 'string' ? JSON.parse(data) : data; } catch (e) { return; }
+                    handlePeerMessage(msg, conn);
+                });
+                conn.on('close', function() {
+                    removeRemotePlayer(conn.peer);
+                    if (isHost) {
+                        dataConnections = dataConnections.filter(function(c) { return c !== conn; });
+                    }
+                    if (!isHost && conn === hostConnection) {
+                        hostConnection = null;
+                        onlineConnected = false;
+                        updateOnlineUI();
+                    }
+                });
+                conn.on('error', function() {});
+            }
+
+            var ICE_SERVERS = [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' },
+                { urls: 'stun:stun.cloudflare.com:3478' },
+                {
+                    urls: 'turn:openrelay.metered.ca:80',
+                    username: 'openrelayproject',
+                    credential: 'openrelayproject'
+                },
+                {
+                    urls: 'turn:openrelay.metered.ca:443',
+                    username: 'openrelayproject',
+                    credential: 'openrelayproject'
+                }
+            ];
+            var PEER_OPTS = { config: { iceServers: ICE_SERVERS } };
+
+            function createRoom() {
+                if (typeof Peer === 'undefined') {
+                    logOnline('联机库加载失败，请刷新页面');
+                    return;
+                }
+                if (peer) { try { peer.destroy(); } catch (e) {} }
+                myRoomId = generateRoomId();
+                isHost = true;
+                myPeerId = 'forza-host-' + myRoomId;
+
+                logOnline('创建房间: ' + myRoomId);
+                peer = new Peer(myPeerId, PEER_OPTS);
+
+                peer.on('open', function() {
+                    onlineConnected = true;
+                    updateOnlineUI();
+                    logOnline('✅ 房间已就绪: ' + myRoomId);
+                bindLobbySlot(1);
+                });
+
+                peer.on('connection', function(conn) {
+                    setupConnection(conn);
+                });
+
+                peer.on('error', function(err) {
+                    logOnline('Peer错误: ' + err.type + (err.type === 'unavailable-id' ? '（房间号冲突，点创建重试）' : ''));
+                });
+            }
+
+            function joinRoom(roomId) {
+                if (typeof Peer === 'undefined') {
+                    logOnline('联机库加载失败，请刷新页面');
+                    return;
+                }
+                if (peer) { try { peer.destroy(); } catch (e) {} }
+                myRoomId = roomId;
+                isHost = false;
+                myPeerId = 'forza-client-' + Math.random().toString(36).substr(2, 9);
+
+                logOnline('尝试加入房间: ' + roomId);
+                peer = new Peer(myPeerId, PEER_OPTS);
+
+                peer.on('open', function() {
+                    logOnline('正在连接主机...');
+                    var hostPeerId = 'forza-host-' + roomId;
+                    var conn = peer.connect(hostPeerId, { reliable: true });
+                    hostConnection = conn;
+                    setupConnection(conn);
+
+                    setTimeout(function() {
+                        if (!onlineConnected) {
+                            logOnline('连接超时');
+                        }
+                    }, 8000);
+                });
+
+                peer.on('error', function(err) {
+                    logOnline('Peer错误: ' + err.type +
+                        (err.type === 'peer-unavailable' ? '（房间不存在或房主离线）' : ''));
+                    onlineConnected = false;
+                    updateOnlineUI();
+                });
+            }
+
+            function leaveRoom() {
+                if (peer) {
+                    try {
+                        broadcastToPeers({ type: 'leave', peerId: myPeerId });
+                        peer.destroy();
+                    } catch (e) {}
+                    peer = null;
+                }
+                if (lobbyPeer) { try { lobbyPeer.destroy(); } catch (e) {} lobbyPeer = null; }
+                stopLobbyScan();
+                remotePlayers.forEach(function(p, id) { removeRemotePlayer(id); });
+                dataConnections = [];
+                hostConnection = null;
+                onlineConnected = false;
+                myRoomId = '';
+                updateOnlineUI();
+            }
+
+            var lastNetSync = 0;
+            function netSyncState() {
+                if (!onlineConnected) return;
+                var now = performance.now();
+                if (now - lastNetSync < 120) return;
+                lastNetSync = now;
+                broadcastToPeers({
+                    type: 'state',
+                    peerId: myPeerId,
+                    x: player.x, z: player.z,
+                    angle: player.angle,
+                    level: player.level,
+                    plate: SET.plate,
+                    color: player.customColor || player.color
+                });
+            }
+
+            function netSyncLevel() {
+                if (!onlineConnected) return;
+                broadcastToPeers({
+                    type: 'state',
+                    peerId: myPeerId,
+                    x: player.x, z: player.z,
+                    angle: player.angle,
+                    level: player.level
+                });
+            }
+
+            var LOBBY_SLOTS = 12;
+            var lobbyPeer = null;
+            var scanPeer = null;
+            var scanTimer = 0, scanLeft = 0;
+            var foundRooms = {};
+
+            function lobbyRoomInfo() {
+                return { id: myRoomId, mode: gameMode, players: remotePlayers.size + 1 };
+            }
+            function bindLobbySlot(n) {
+                if (n > LOBBY_SLOTS) { logOnline('大厅繁忙，本房间可用房间号手动加入'); return; }
+                var lp;
+                try { lp = new Peer('forza-lobby-' + n, PEER_OPTS); } catch (e) { return; }
+                var bound = false;
+                lp.on('open', function() {
+                    bound = true;
+                    lobbyPeer = lp;
+                    logOnline('已登记大厅槽位 ' + n + '，可被自动寻找');
+                    lp.on('connection', function(conn) {
+                        conn.on('open', function() {
+                            try { conn.send(JSON.stringify({ type: 'lobby-rooms', rooms: [lobbyRoomInfo()] })); } catch (e) {}
+                        });
+                        conn.on('data', function() {});
+                        conn.on('error', function() {});
+                        conn.on('close', function() {});
+                    });
+                });
+                lp.on('error', function(err) {
+                    if (bound) return;
+                    try { lp.destroy(); } catch (e) {}
+                    if (err.type === 'unavailable-id') bindLobbySlot(n + 1);
+                    else logOnline('大厅登记失败: ' + err.type);
+                });
+            }
+            function stopLobbyScan() {
+                if (scanTimer) { clearTimeout(scanTimer); scanTimer = 0; }
+                if (scanPeer) { try { scanPeer.destroy(); } catch (e) {} scanPeer = null; }
+                scanLeft = 0;
+            }
+            function renderRoomList() {
+                var el = document.getElementById('room-list');
+                if (!el) return;
+                var now = Date.now(), ids = Object.keys(foundRooms), html = '', n = 0;
+                for (var i2 = 0; i2 < ids.length; i2++) {
+                    var r = foundRooms[ids[i2]];
+                    if (!r || now - (r.at || 0) > 15000) { delete foundRooms[ids[i2]]; continue; }
+                    html += '<div class="room-item" data-rid="' + r.id + '"><b>' + r.id + '</b><span>' +
+                        (r.mode === 'freeroam' ? '自由驾驶' : '淘汰之王') + ' · ' + r.players + '人</span></div>';
+                    n++;
+                }
+                el.classList.add('show');
+                if (!n) { el.innerHTML = '<div class="room-empty">未发现房间，每 6 秒自动刷新…</div>'; return; }
+                el.innerHTML = html;
+                var items = el.querySelectorAll('.room-item');
+                for (var j2 = 0; j2 < items.length; j2++) {
+                    items[j2].addEventListener('click', function() {
+                        var rid = this.getAttribute('data-rid');
+                        stopLobbyScan();
+                        leaveRoom();
+                        setTimeout(function() { joinRoom(rid); }, 100);
+                    });
+                }
+            }
+            function autoFindRooms() {
+                if (typeof Peer === 'undefined') { logOnline('联机库加载失败，请刷新页面'); return; }
+                stopLobbyScan();
+                renderRoomList();
+                scanPeer = new Peer('forza-scan-' + Math.random().toString(36).substr(2, 8), PEER_OPTS);
+                scanPeer.on('open', function() {
+                    logOnline('自动寻找房间：扫描大厅 ' + LOBBY_SLOTS + ' 个槽位…');
+                    scanLeft = LOBBY_SLOTS;
+                    for (var n2 = 1; n2 <= LOBBY_SLOTS; n2++) probeLobbySlot(n2);
+                });
+                scanPeer.on('error', function(err) {
+                    logOnline('扫描失败: ' + err.type);
+                    stopLobbyScan();
+                });
+            }
+            function probeLobbySlot(n) {
+                var gp = scanPeer;
+                if (!gp) { scanLeft = 0; return; }
+                var settled = false, conn = null, timer = 0;
+                function done() {
+                    if (settled || gp !== scanPeer) return;
+                    settled = true;
+                    if (timer) clearTimeout(timer);
+                    try { if (conn) conn.close(); } catch (e) {}
+                    scanLeft--;
+                    if (scanLeft <= 0 && scanPeer) {
+                        renderRoomList();
+                        scanTimer = setTimeout(autoFindRooms, 6000);
+                    }
+                }
+                try { conn = scanPeer.connect('forza-lobby-' + n, { reliable: true }); }
+                catch (e) { done(); return; }
+                conn.on('data', function(d) {
+                    var m;
+                    try { m = typeof d === 'string' ? JSON.parse(d) : d; } catch (e) { return; }
+                    if (!m || m.type !== 'lobby-rooms' || !m.rooms || !m.rooms.length) return;
+                    var rid = String(m.rooms[0].id || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 12).toUpperCase();
+                    if (rid && rid !== myRoomId) {
+                        var isNew = !foundRooms[rid];
+                        foundRooms[rid] = {
+                            id: rid,
+                            mode: m.rooms[0].mode === 'freeroam' ? 'freeroam' : 'eliminator',
+                            players: Math.min(12, Math.max(1, +m.rooms[0].players || 1)),
+                            at: Date.now()
+                        };
+                        if (isNew) logOnline('发现房间 ' + rid + '（' + (foundRooms[rid].mode === 'freeroam' ? '自由驾驶' : '淘汰之王') + '）');
+                    } else if (foundRooms[rid]) {
+                        foundRooms[rid].at = Date.now();
+                    }
+                    done();
+                });
+                conn.on('error', done);
+                conn.on('close', done);
+                timer = setTimeout(done, 3000);
+            }
+
+            var _omBtns = document.querySelectorAll('#online-mode-row .online-btn-primary');
+            for (var _omi = 0; _omi < _omBtns.length; _omi++) {
+                _omBtns[_omi].addEventListener('click', function() {
+                    if (!onlineConnected || !isHost) return;
+                    var mode = this.getAttribute('data-mode') === 'freeroam' ? 'freeroam' : 'eliminator';
+                    broadcastToPeers({ type: 'start', mode: mode, ranked: false });
+                    logOnline('开始游戏: ' + (mode === 'freeroam' ? '自由驾驶' : '淘汰之王'));
+                    onlineModal.classList.remove('open');
+                    startGame(mode);
+                    playSfx('ui', 0.5);
+                });
+            }
+            document.getElementById('auto-find-btn').addEventListener('click', function() {
+                foundRooms = {};
+                autoFindRooms();
+                playSfx('ui', 0.5);
+            });
+
+            document.getElementById('create-room-btn').addEventListener('click', function() {
+                leaveRoom();
+                setTimeout(createRoom, 100);
+            });
+
+            document.getElementById('join-room-btn').addEventListener('click', function() {
+                var rid = roomIdInput.value.trim().toUpperCase();
+                if (!rid) { logOnline('请输入房间号'); return; }
+                leaveRoom();
+                setTimeout(function() { joinRoom(rid); }, 100);
+            });
+
+            document.getElementById('online-close-btn').addEventListener('click', function() {
+                onlineModal.classList.remove('open');
+                stopLobbyScan();
+            });
+
+            window.addEventListener('beforeunload', function() {
+                if (peer) {
+                    try {
+                        broadcastToPeers({ type: 'leave', peerId: myPeerId });
+                        peer.destroy();
+                    } catch (e) {}
+                }
+            });
+
+            var SIM = (function () {
+                'use strict';
+
+                var TIRE = {
+                    peakSlipLong: 0.12,
+                    peakSlipLat: 0.16,
+                    falloffLong: 2.1,
+                    falloffLat: 1.6
+                };
+
+                function slipCurve(slip, peak, falloff) {
+                    var s = Math.abs(slip) / peak;
+                    if (s < 1) return Math.sin(s * Math.PI * 0.5);
+                    return Math.max(0.35, Math.exp(-(s - 1) * falloff * 0.55));
+                }
+
+                function driveEfficiency(demand, supply) {
+                    var slip = Math.max(0, demand / Math.max(0.2, supply) - 1);
+                    if (slip <= 0.001) return 1;
+                    return Math.max(0.86, Math.exp(-slip * TIRE.falloffLong * 0.62));
+                }
+
+                function lateralAuth(driftAmount) {
+                    var slipAngle = Math.abs(driftAmount) * 0.5;
+                    if (slipAngle <= TIRE.peakSlipLat) return 1;
+                    var over = (slipAngle - TIRE.peakSlipLat) / TIRE.peakSlipLat;
+                    return Math.max(0.86, Math.exp(-over * 0.42));
+                }
+
+                function smokeIntensity(driftAmount, speedNorm) {
+                    if (driftAmount < 0.25) return 0;
+                    var slide = Math.min(1, (driftAmount - 0.25) * 1.6);
+                    var v = Math.max(0, Math.min(1, speedNorm));
+                    return slide * (0.55 + 0.45 * v);
+                }
+
+                var SUSP = { stiff: 52, damp: 12.5 };
+
+                function suspensionStep(dt, st, pitchTarget, rollTarget) {
+                    var ap = (pitchTarget - st.pitch) * SUSP.stiff - st.pitchVel * SUSP.damp;
+                    st.pitchVel += ap * dt;
+                    st.pitch += st.pitchVel * dt;
+                    var ar = (rollTarget - st.roll) * SUSP.stiff - st.rollVel * SUSP.damp;
+                    st.rollVel += ar * dt;
+                    st.roll += st.rollVel * dt;
+                    return st;
+                }
+
+                function suspensionKick(st, pitchImpulse, rollImpulse) {
+                    st.pitchVel += pitchImpulse;
+                    st.rollVel += rollImpulse;
+                }
+
+                function suspensionRelax(dt, st) {
+                    st.pitchVel *= Math.exp(-3.2 * dt);
+                    st.rollVel *= Math.exp(-3.2 * dt);
+                    st.pitch *= Math.exp(-2.4 * dt);
+                    st.roll *= Math.exp(-2.4 * dt);
+                }
+
+                var AERO = { dragK: 0.00042, downforceMax: 0.12 };
+
+                function dragDecel(speed) {
+                    var v = Math.abs(speed);
+                    return AERO.dragK * v * v * (speed >= 0 ? 1 : -1);
+                }
+
+                function downforce(speed) {
+                    var v = Math.min(1, Math.abs(speed) / 260);
+                    return AERO.downforceMax * v * v;
+                }
+
+                function steerFilter(dt, current, target, speed, returnRate) {
+                    var vN = Math.min(1, Math.abs(speed) / 130);
+                    var base = target === 0 ? 9 : 7.2 - 2.4 * vN;
+                    var rate = base * Math.max(0.25, returnRate || 1);
+                    var next = current + (target - current) * Math.min(1, dt * rate);
+                    if (target === 0 && Math.abs(next) < 0.02) next = 0;
+                    return next;
+                }
+
+                return {
+                    TIRE: TIRE, SUSP: SUSP, AERO: AERO,
+                    slipCurve: slipCurve,
+                    driveEfficiency: driveEfficiency,
+                    lateralAuth: lateralAuth,
+                    smokeIntensity: smokeIntensity,
+                    suspensionStep: suspensionStep,
+                    suspensionKick: suspensionKick,
+                    suspensionRelax: suspensionRelax,
+                    dragDecel: dragDecel,
+                    downforce: downforce,
+                    steerFilter: steerFilter
+                };
+            })();
+
+            function checkCollision(x, z) {
+                for (var i = 0; i < trees.length; i++) {
+                    var t = trees[i];
+                    var dx = x - t.x;
+                    var dz = z - t.z;
+                    if (dx * dx + dz * dz < 4) return true;
+                }
+                for (var j = 0; j < buildings.length; j++) {
+                    var b = buildings[j];
+                    var bdx = x - b.x;
+                    var bdz = z - b.z;
+                    if (Math.abs(bdx) < b.w / 2 + 1 && Math.abs(bdz) < b.d / 2 + 1) return true;
+                }
+                return false;
+            }
+
+            function updatePlayerMovement(dt) {
+                if (!player.alive) return;
+
+                var terrainInfo = getTerrainInfo(player.x, player.z);
+                player.currentTerrain = getTerrainType(player.x, player.z);
+                var _bioName = getBiomeName(player.x, player.z);
+                elTerrainVal.textContent = _bioName || terrainInfo.name;
+
+                if (player.currentTerrain === 'water' && player.prevTerrain !== 'water') {
+                    var splashPow = Math.min(1.6, 0.35 + Math.abs(player.speed) / 45);
+                    for (var sw = 0; sw < 3; sw++) {
+                        spawnParticles(
+                            player.x + (Math.random() - 0.5) * 4,
+                            player.z + (Math.random() - 0.5) * 4,
+                            player.y, 'water', splashPow, 'splash');
+                    }
+                    addShake(0.3 + splashPow * 0.35);
+                    if (Math.abs(player.speed) > 25) showMsg('💦 冲进河流！', 900);
+                }
+                if (player.currentTerrain === 'water' && Math.abs(player.speed) > 14 && Math.random() < 0.55) {
+                    spawnParticles(player.x, player.z, player.y, 'water',
+                        Math.min(1.2, Math.abs(player.speed) / 60), 'splash');
+                }
+                player.prevTerrain = player.currentTerrain;
+
+                var speedMul = terrainInfo.speedMul;
+                var accMul = terrainInfo.accMul;
+                var steerMul = terrainInfo.steerMul;
+                var friction = terrainInfo.friction;
+
+                var fx = Math.sin(player.angle);
+                var fz = Math.cos(player.angle);
+
+                var h = getTerrainHeight(player.x, player.z);
+                var hAhead1 = getTerrainHeight(player.x + fx * 5, player.z + fz * 5);
+                var hAhead2 = getTerrainHeight(player.x + fx * 10, player.z + fz * 10);
+                var hAhead3 = getTerrainHeight(player.x + fx * 15, player.z + fz * 15);
+
+                var slopeAhead = (hAhead1 + hAhead2 + hAhead3) / 3 - h;
+                slopeAhead /= 10;
+                var slopeNow = (hAhead1 - h) / 5;
+
+                player.precheckSlope = slopeAhead;
+                if (slopeAhead > 0.25 && player.speed > 50) {
+                    if (!player.precheckWarning) {
+                        player.precheckWarning = true;
+                        showMsg('⚠️ 前方陡坡！', 1000);
+                    }
+                } else {
+                    player.precheckWarning = false;
+                }
+
+                var groundY = h;
+
+                if (player.airborne) {
+                    player.vy -= player.gravity * dt;
+                    player.y += player.vy * dt;
+                    player.airborneTime += dt;
+
+                    if (player.y <= groundY) {
+                        var impactVel = Math.abs(player.vy);
+                        player.y = groundY;
+                        player.airborne = false;
+
+                        if (impactVel > 5) {
+                            player.suspension = Math.min(1, impactVel / 20);
+                            player.suspensionVel = impactVel;
+                            if (player.simSusp) {
+                                SIM.suspensionKick(player.simSusp,
+                                    -Math.min(0.35, impactVel * 0.03),
+                                    (Math.random() - 0.5) * Math.min(0.2, impactVel * 0.02));
+                            }
+                            player.speed *= Math.max(0.5, 1 - impactVel * 0.02);
+                            spawnParticles(player.x, player.z, groundY, player.currentTerrain, Math.min(1, impactVel / 15));
+                        }
+                        player.vy = 0;
+                        player.airborneTime = 0;
+                    }
+                } else {
+                    if (player.suspension > 0) {
+                        player.suspension -= dt * 3;
+                        if (player.suspension < 0) player.suspension = 0;
+                    }
+
+                    var steerTarget = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
+                    player.steerInput = SIM.steerFilter(dt, player.steerInput, steerTarget, Math.abs(player.speed), SET.steerReturn);
+
+                    var speedAbs0 = Math.abs(player.speed);
+
+                    var wantDrift = false;
+                    if (keys.handbrake && speedAbs0 > 40 && Math.abs(player.steerInput) > 0.12) wantDrift = true;
+                    else if (speedAbs0 > 55 && Math.abs(player.steerInput) > 0.55 && friction > 0.032) wantDrift = true;
+                    else if (keys.brake && speedAbs0 > 65 && Math.abs(player.steerInput) > 0.4) wantDrift = true;
+                    var driftTarget = wantDrift ? 1 : 0;
+                    player.drift += (driftTarget - player.drift) * Math.min(1, dt * (driftTarget ? 7 : 3.5));
+                    if (player.drift < 0.02) player.drift = 0;
+                    if (player.drift > 0.35) player.driftWasOn = true;
+
+                    if (player.drift > 0.3 && speedAbs0 > 30) {
+                        player.driftScore += speedAbs0 * player.drift * dt * 0.55;
+                        var dEl = document.getElementById('drift-chip');
+                        if (dEl) {
+                            dEl.classList.add('on');
+                            dEl.querySelector('b').textContent = Math.round(player.driftScore);
+                        }
+                    } else if (player.driftWasOn && player.drift <= 0.05) {
+                        var pts = Math.round(player.driftScore);
+                        player.driftWasOn = false;
+                        player.driftScore = 0;
+                        var dEl2 = document.getElementById('drift-chip');
+                        if (dEl2) dEl2.classList.remove('on');
+                        if (pts >= 25) {
+                            career.credits += pts;
+                            addCareerXp(Math.min(40, Math.floor(pts / 25)));
+                            saveCareer();
+                            showMsg('🔥 漂移 +' + pts + ' CR', 1600);
+                        }
+                    }
+
+                    if (keys.accel) {
+                        if (player.speed < -0.5) {
+                            player.speed += 2.4 * dt * 60;
+                            if (player.speed > 0) player.speed = 0;
+                        } else {
+                            var upMax = player.maxSpeed * speedMul;
+                            var tRatio = Math.min(1, Math.max(0, player.speed / Math.max(1, upMax)));
+                            var torque = 1 - 0.75 * tRatio;
+                            if (gearMode === 'manual' && player.gearTq !== undefined) torque *= player.gearTq;
+                            var driveEff = SIM.driveEfficiency(player.accel * torque, accMul);
+                            player.speed += player.accel * accMul * torque * driveEff * dt * 60;
+                        }
+                    } else if (keys.brake) {
+                        var brakeForce = 2.6 * (0.55 + 0.45 * Math.min(1, speedAbs0 / 70));
+                        if (player.speed > 0.05) player.speed -= brakeForce * dt * 60;
+                        else player.speed -= 1.5 * dt * 60;
+                    } else {
+                        player.speed *= (1 - friction * dt * 60);
+                        if (Math.abs(player.speed) < 0.3) player.speed = 0;
+                    }
+
+                    if (slopeNow > 0.02 && player.speed > 0) {
+                        player.speed -= slopeNow * 1.05 * dt * 60;
+                        if (player.speed < 0) player.speed = 0;
+                    } else if (slopeNow < -0.02) {
+                        player.speed -= slopeNow * 0.85 * dt * 60;
+                    }
+
+                    player.speed -= SIM.dragDecel(player.speed) * dt;
+
+                    if (keys.handbrake && !wantDrift) {
+                        player.speed *= (1 - 0.85 * dt);
+                    }
+
+                    var currentMax = player.maxSpeed * speedMul;
+                    if (player.speed >= 0) {
+                        player.speed = Math.min(currentMax, player.speed);
+                    } else {
+                        player.speed = Math.max(-30, player.speed);
+                    }
+
+                    if (Math.abs(player.speed) > 1) {
+                        var dirSign = player.speed >= 0 ? 1 : -1;
+                        var spS = Math.min(1, speedAbs0 / 90);
+                        var speedSense = 0.55 + 0.9 * spS - 0.55 * spS * spS;
+                        var driftBoost = 1 + 0.85 * player.drift;
+                        var gripAuth = SIM.lateralAuth(player.drift) * (1 + SIM.downforce(speedAbs0));
+                        var turnFactor = player.steer * steerMul * dt * 60 * speedSense * driftBoost * gripAuth * dirSign * SET.steerSens;
+                        player.angle += player.steerInput * turnFactor;
+                    }
+
+                    var hNext = getTerrainHeight(
+                        player.x + fx * player.speed * dt * 1.25,
+                        player.z + fz * player.speed * dt * 1.25
+                    );
+                    var dropRate = (h - hNext) / Math.max(0.01, player.speed * dt * 1.25);
+
+                    if (player.speed > 45 && dropRate > 0.4) {
+                        player.airborne = true;
+                        player.vy = player.speed * Math.max(0.05, -slopeNow) * 0.5 + Math.random() * 2;
+                        player.airborneTime = 0;
+                    }
+                }
+
+                var newX = player.x + fx * player.speed * dt * 1.25;
+                var newZ = player.z + fz * player.speed * dt * 1.25;
+
+                if (checkCollision(newX, newZ)) {
+                    player.speed *= 0.4;
+                    newX = player.x;
+                    newZ = player.z;
+                    addShake(0.5);
+                    spawnParticles(player.x, player.z, player.y, player.currentTerrain, 0.8);
+                    spawnParticles(player.x, player.z, player.y + 0.5, player.currentTerrain, 1, 'spark');
+                }
+
+                player.x = newX;
+                player.z = newZ;
+
+                if (!player.simSusp) player.simSusp = { pitch: 0, roll: 0, pitchVel: 0, rollVel: 0 };
+                if (!player.airborne) {
+                    var wb = 2.6;
+                    var tw = 1.3;
+                    var hF = getTerrainHeight(player.x + fx * wb, player.z + fz * wb);
+                    var hB = getTerrainHeight(player.x - fx * wb, player.z - fz * wb);
+                    var hL = getTerrainHeight(player.x - fz * tw, player.z + fx * tw);
+                    var hR = getTerrainHeight(player.x + fz * tw, player.z - fx * tw);
+                    player.y = (hF + hB + hL + hR) * 0.25;
+                    var pitchTarget = Math.atan2(hF - hB, wb * 2);
+                    var rollTarget = Math.atan2(hR - hL, tw * 2) * 0.8;
+                    if (Math.abs(player.speed) > 10) {
+                        rollTarget += -player.steerInput * 0.1;
+                    }
+                    SIM.suspensionStep(dt, player.simSusp, pitchTarget, rollTarget);
+                    player.pitchAngle = player.simSusp.pitch;
+                    player.rollAngle = player.simSusp.roll;
+                } else {
+                    SIM.suspensionRelax(dt, player.simSusp);
+                    player.pitchAngle = player.simSusp.pitch;
+                    player.rollAngle = player.simSusp.roll;
+                }
+
+                if (gameMode !== 'freeroam') {
+                    var lim = WORLD_SIZE * 1.2;
+                    player.x = Math.max(-lim, Math.min(lim, player.x));
+                    player.z = Math.max(-lim, Math.min(lim, player.z));
+                }
+
+                elSpeedNum.textContent = Math.abs(Math.round(player.speed));
+                if (gameActive && Math.abs(player.speed) > career.topSpeed) {
+                    career.topSpeed = Math.abs(player.speed);
+                    saveCareer();
+                }
+
+                var slip = 0;
+                if (Math.abs(player.speed) > 20) {
+                    if (keys.brake && player.speed > 30) slip = 1;
+                    else if (Math.abs(player.speed) > player.maxSpeed * 0.8) slip = 0.5;
+                    else if (player.currentTerrain === 'grass' || player.currentTerrain === 'sand' || player.currentTerrain === 'dirt') slip = 0.6;
+                }
+                slip = Math.max(slip, SIM.smokeIntensity(player.drift, Math.abs(player.speed) / 150));
+                var yawTarget = player.steerInput * player.drift * 0.34;
+                player.driftYaw += (yawTarget - player.driftYaw) * Math.min(1, dt * 7);
+                if (keys.left || keys.right) {
+                    if (Math.abs(player.speed) > player.maxSpeed * 0.55 && (player.currentTerrain === 'asphalt' || player.currentTerrain === 'plateau')) {
+                        slip = Math.max(slip, 0.7);
+                    }
+                }
+                player.slipAudio = slip;
+
+                if (slip > 0 || (player.speed > 20 && Math.random() < 0.25)) {
+                    var wheelOffset = 1.2;
+                    var backOffset = 2;
+                    var wheelLeftX = player.x - fx * backOffset - fz * wheelOffset;
+                    var wheelLeftZ = player.z - fz * backOffset + fx * wheelOffset;
+                    var wheelRightX = player.x - fx * backOffset + fz * wheelOffset;
+                    var wheelRightZ = player.z - fz * backOffset - fx * wheelOffset;
+
+                    spawnParticles(wheelLeftX, wheelLeftZ, player.y, player.currentTerrain, slip);
+                    if (Math.random() < 0.7) {
+                        spawnParticles(wheelRightX, wheelRightZ, player.y, player.currentTerrain, slip);
+                    }
+
+                    if (slip >= 0.6 && !player.airborne && player.speed > 30) {
+                        if (skidMarks.length > 220) skidMarks.splice(0, 40);
+                        skidMarks.push({ x: wheelLeftX, z: wheelLeftZ, y: player.y, a: player.angle, life: 1 });
+                        skidMarks.push({ x: wheelRightX, z: wheelRightZ, y: player.y, a: player.angle, life: 1 });
+                    }
+                }
+
+                if (player.suspension > 0.55) addShake(player.suspension * 0.35);
+
+                var spdAbs = Math.abs(player.speed);
+                var speedFrac = spdAbs / player.maxSpeed;
+                if (gearMode === 'manual') {
+                    if (!player.gearManual) player.gearManual = 1;
+                    player.gear = player.gearManual;
+                    var gLo = (player.gear - 1) / 6, gHi = player.gear / 6;
+                    var inGear = Math.min(1, Math.max(0, (speedFrac - gLo) / Math.max(0.02, gHi - gLo)));
+                    player.engineRPM = 950 + inGear * 6550;
+                    player.gearTq = 1;
+                    if (speedFrac > gHi + 0.015) player.gearTq = 0.12;
+                    else if (speedFrac < gLo - 0.02 && player.gear > 1) player.gearTq = 0.45;
+                } else {
+                    player.engineRPM = 1000 + speedFrac * 6000;
+                    player.gear = Math.min(6, Math.floor(speedFrac * 6) + 1);
+                    player.gearTq = 1;
+                }
+                player.wheelSpin += player.speed * dt * 0.1;
+
+                var rpmPct = Math.min(100, ((player.engineRPM - 950) / 6600) * 100);
+                elRpmFill.style.width = rpmPct.toFixed(1) + '%';
+                if (player.speed < -0.5) {
+                    elGearNum.textContent = 'R';
+                    elGearNum.style.color = '#66b3ff';
+                } else if (gearMode === 'manual') {
+                    elGearNum.textContent = 'M' + player.gear;
+                    elGearNum.style.color = player.engineRPM > 6300 ? '#ff5a3c' : '';
+                } else {
+                    elGearNum.textContent = 'D' + player.gear;
+                    elGearNum.style.color = '';
+                }
+            }
+
+            function updatePlayer(dt) {
+                if (!player.alive || !gameActive) return;
+
+                if (h2h.countdownActive) {
+                    player.speed = 0;
+                    document.getElementById('speed-num').textContent = '0';
+                    player.x = h2h.playerLockX;
+                    player.z = h2h.playerLockZ;
+                    player.y = getTerrainHeight(player.x, player.z);
+                    return;
+                }
+
+                updatePlayerMovement(dt);
+
+                for (var i = 0; i < drops.length; i++) {
+                    var d = drops[i];
+                    if (d.collected) continue;
+                    var dx = player.x - d.x;
+                    var dz = player.z - d.z;
+                    if (Math.sqrt(dx * dx + dz * dz) < 5) {
+                        d.collected = true;
+                        playSfx(d.level > player.level ? 'levelup' : 'coin', 0.7);
+                        if (d.level > player.level) {
+                            applyLevel(d.level, 0);
+                            showMsg('🚗 升级至 Lv.' + d.level + ' ' + getCarByLevel(d.level, 0).name, 1600);
+                        } else {
+                            showMsg('车包 Lv.' + d.level + '（低于当前）', 900);
+                        }
+                    }
+                }
+
+                if (gameMode === 'eliminator' && !h2h.active && !h2h.countdownActive) {
+                    for (var j = 0; j < opponents.length; j++) {
+                        var opp = opponents[j];
+                        if (!opp.alive || opp.inH2H) continue;
+                        var dx2 = player.x - opp.x;
+                        var dz2 = player.z - opp.z;
+                        if (Math.sqrt(dx2 * dx2 + dz2 * dz2) < 20 && player.speed > 15) {
+                            startH2HCountdown(opp);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            function updateOpponents(dt) {
+                for (var i = 0; i < opponents.length; i++) {
+                    var opp = opponents[i];
+                    if (!opp.alive || opp.inH2H) continue;
+
+                    if (gameMode === 'freeroam') {
+                        var farDx = wrapDelta(opp.x - player.x), farDz = wrapDelta(opp.z - player.z);
+                        if (farDx * farDx + farDz * farDz > 3000 * 3000) {
+                            var ra = Math.random() * Math.PI * 2, rr = 700 + Math.random() * 600;
+                            opp.x = player.x + Math.sin(ra) * rr;
+                            opp.z = player.z + Math.cos(ra) * rr;
+                            opp.y = getTerrainHeight(opp.x, opp.z);
+                            opp.targetX = opp.x + (Math.random() - 0.5) * 400;
+                            opp.targetZ = opp.z + (Math.random() - 0.5) * 400;
+                        }
+                    } else if (gameMode === 'eliminator') {
+                        var eDx = wrapDelta(opp.x - player.x), eDz = wrapDelta(opp.z - player.z);
+                        if (eDx * eDx + eDz * eDz > 2500 * 2500) {
+                            var ea = Math.random() * Math.PI * 2, er = 800 + Math.random() * 500;
+                            var nx2 = player.x + Math.sin(ea) * er;
+                            var nz2 = player.z + Math.cos(ea) * er;
+                            var czx = wrapDelta(zone.cx - nx2), czz = wrapDelta(zone.cz - nz2);
+                            var cd = Math.sqrt(czx * czx + czz * czz) || 1;
+                            var inner = Math.min(1, (zone.radius - 150) / cd);
+                            if (inner < 1) { nx2 += czx * (1 - inner); nz2 += czz * (1 - inner); }
+                            opp.x = nx2; opp.z = nz2;
+                            opp.y = getTerrainHeight(opp.x, opp.z);
+                            opp.targetX = player.x;
+                            opp.targetZ = player.z;
+                        }
+                    }
+
+                    if (finalShowdown.active) {
+                        var fdx = finalShowdown.centerX - opp.x;
+                        var fdz = finalShowdown.centerZ - opp.z;
+                        var fdist = Math.sqrt(fdx * fdx + fdz * fdz);
+                        if (fdist > 8) {
+                            var terrainInfo2 = getTerrainInfo(opp.x, opp.z);
+                            opp.speed = Math.min(opp.maxSpeed * 1.0 * terrainInfo2.speedMul, opp.speed + opp.accel * terrainInfo2.accMul * dt * 30);
+                            var fta = Math.atan2(fdx, fdz);
+                            var fdiff = fta - opp.angle;
+                            while (fdiff > Math.PI) fdiff -= Math.PI * 2;
+                            while (fdiff < -Math.PI) fdiff += Math.PI * 2;
+                            opp.angle += fdiff * 0.06;
+                            opp.x += Math.sin(opp.angle) * opp.speed * dt * 1.25;
+                            opp.z += Math.cos(opp.angle) * opp.speed * dt * 1.25;
+                            opp.y = getTerrainHeight(opp.x, opp.z);
+                        }
+                        if (fdist < 8 && !finalShowdown.finished) {
+                            finalShowdown.finished = true;
+                            gameActive = false;
+                            gameFinished = true;
+                            player.alive = false;
+                            showMsg('💥 ' + opp.name + ' 先到达终点...', 5000);
+                            applyRankedResult(false, matchKills);
+                        }
+                        continue;
+                    }
+
+                    opp.aiFightTimer -= dt;
+                    if (opp.aiFightTimer <= 0) {
+                        opp.aiFightTimer = AI_FIGHT_INTERVAL + Math.random() * AI_FIGHT_INTERVAL * 0.8;
+                        var nearby = [];
+                        for (var k = 0; k < opponents.length; k++) {
+                            var o = opponents[k];
+                            if (o === opp || !o.alive || o.inH2H) continue;
+                            var ddx = o.x - opp.x;
+                            var ddz = o.z - opp.z;
+                            if (Math.sqrt(ddx * ddx + ddz * ddz) < 70) nearby.push(o);
+                        }
+                        if (nearby.length > 0 && Math.random() < 0.28) {
+                            var victim = nearby[Math.floor(Math.random() * nearby.length)];
+                            victim.alive = false;
+                            aliveCount--;
+                            updateAliveUI();
+                            var mvx = wrapDelta(victim.x - player.x), mvz = wrapDelta(victim.z - player.z);
+                            if (mvx * mvx + mvz * mvz < 900 * 900) {
+                                showMsg('⚔️ ' + opp.name + ' 淘汰了 ' + victim.name, 1200);
+                            }
+                        }
+                        var apx0 = wrapDelta(player.x - opp.x), apz0 = wrapDelta(player.z - opp.z);
+                        if (apx0 * apx0 + apz0 * apz0 < 700 * 700 && Math.random() < 0.55) {
+                            opp.aggressive = 26;
+                        }
+                    }
+
+                    if (opp.aggressive > 0) {
+                        opp.aggressive -= dt;
+                        var agx = wrapDelta(player.x - opp.x), agz = wrapDelta(player.z - opp.z);
+                        var agDist = Math.sqrt(agx * agx + agz * agz);
+                        if (agDist < 600) {
+                            opp.targetX = player.x;
+                            opp.targetZ = player.z;
+                        }
+                        if (agDist < 26 && !h2h.active && !h2h.countdownActive && gameMode === 'eliminator') {
+                            opp.aggressive = 0;
+                            startH2HCountdown(opp);
+                        }
+                        if (opp.aggressive <= 0) opp.aggressive = 0;
+                    }
+
+                    opp.retargetTimer -= dt;
+                    if (opp.retargetTimer <= 0) {
+                        opp.retargetTimer = 3 + Math.random() * 5;
+                        var pDist0 = Math.sqrt(Math.pow(player.x - opp.x, 2) + Math.pow(player.z - opp.z, 2));
+                        if (pDist0 > 250 && Math.random() < 0.45) {
+                            opp.targetX = player.x + (Math.random() - 0.5) * 300;
+                            opp.targetZ = player.z + (Math.random() - 0.5) * 300;
+                        } else {
+                            opp.targetX = player.x + (Math.random() - 0.5) * WORLD_SIZE * 1.5;
+                            opp.targetZ = player.z + (Math.random() - 0.5) * WORLD_SIZE * 1.5;
+                        }
+                    }
+
+                    if (gameMode === 'eliminator' && zone.active && !opp.aggressive) {
+                        var ozx = wrapDelta(opp.x - zone.cx), ozz = wrapDelta(opp.z - zone.cz);
+                        var od = Math.sqrt(ozx * ozx + ozz * ozz);
+                        if (od > zone.radius * 0.72) {
+                            var ttx = wrapDelta(opp.targetX - zone.cx), ttz = wrapDelta(opp.targetZ - zone.cz);
+                            var ttd = Math.sqrt(ttx * ttx + ttz * ttz);
+                            if (ttd > zone.radius * 0.55 || Math.random() < 0.02) {
+                                var ra = Math.random() * Math.PI * 2;
+                                var rr = Math.random() * zone.radius * 0.55;
+                                opp.targetX = zone.cx + Math.cos(ra) * rr;
+                                opp.targetZ = zone.cz + Math.sin(ra) * rr;
+                            }
+                        }
+                    }
+
+                    var dx = opp.targetX - opp.x;
+                    var dz = opp.targetZ - opp.z;
+                    var dist = Math.sqrt(dx * dx + dz * dz);
+                    var terrainInfo = getTerrainInfo(opp.x, opp.z);
+
+                    if (dist > 15) {
+                        opp.speed = Math.min(opp.maxSpeed * 0.65 * terrainInfo.speedMul, opp.speed + opp.accel * terrainInfo.accMul * dt * 22);
+                        var ta = Math.atan2(dx, dz);
+                        var diff = ta - opp.angle;
+                        while (diff > Math.PI) diff -= Math.PI * 2;
+                        while (diff < -Math.PI) diff += Math.PI * 2;
+                        opp.angle += diff * 0.035;
+                        opp.x += Math.sin(opp.angle) * opp.speed * dt * 1.2;
+                        opp.z += Math.cos(opp.angle) * opp.speed * dt * 1.2;
+                        opp.y = getTerrainHeight(opp.x, opp.z);
+                    } else {
+                        opp.speed *= 0.95;
+                    }
+
+                    if (gameMode !== 'freeroam') {
+                        var lim = WORLD_SIZE * 1.2;
+                        opp.x = Math.max(-lim, Math.min(lim, opp.x));
+                        opp.z = Math.max(-lim, Math.min(lim, opp.z));
+                    }
+                }
+            }
+
+            function startH2HCountdown(opp) {
+                h2h.countdownActive = true;
+                h2h.countdownStart = performance.now();
+                h2h.opponent = opp;
+                opp.inH2H = true;
+                player.inH2H = true;
+                h2h.playerLockX = player.x;
+                h2h.playerLockZ = player.z;
+                player.speed = 0;
+                opp.speed = 0;
+
+                var angle = Math.random() * Math.PI * 2;
+                var dist = 90 + Math.random() * 140;
+                h2h.tx = zone.cx + Math.cos(angle) * dist;
+                h2h.tz = zone.cz + Math.sin(angle) * dist;
+
+                var dx = h2h.tx - player.x;
+                var dz = h2h.tz - player.z;
+                var targetAngle = Math.atan2(dx, dz);
+                var angleDiff = targetAngle - player.angle;
+                while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+                while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+                player.angle += angleDiff * 0.15;
+
+                var odx = h2h.tx - opp.x;
+                var odz = h2h.tz - opp.z;
+                var oTargetAngle = Math.atan2(odx, odz);
+                var oAngleDiff = oTargetAngle - opp.angle;
+                while (oAngleDiff > Math.PI) oAngleDiff -= Math.PI * 2;
+                while (oAngleDiff < -Math.PI) oAngleDiff += Math.PI * 2;
+                opp.angle += oAngleDiff * 0.15;
+
+                document.getElementById('h2h-countdown').classList.add('active');
+                document.getElementById('h2h-countdown-num').textContent = '5';
+                showMsg('⚡ 遭遇 ' + opp.name + '!', 2000);
+            }
+
+            function updateH2HCountdown() {
+                if (!h2h.countdownActive) return;
+                var dx = h2h.tx - player.x;
+                var dz = h2h.tz - player.z;
+                var targetAngle = Math.atan2(dx, dz);
+                var angleDiff = targetAngle - player.angle;
+                while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+                while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+                player.angle += angleDiff * 0.18;
+
+                if (h2h.opponent) {
+                    var odx = h2h.tx - h2h.opponent.x;
+                    var odz = h2h.tz - h2h.opponent.z;
+                    var oTargetAngle = Math.atan2(odx, odz);
+                    var oAngleDiff = oTargetAngle - h2h.opponent.angle;
+                    while (oAngleDiff > Math.PI) oAngleDiff -= Math.PI * 2;
+                    while (oAngleDiff < -Math.PI) oAngleDiff += Math.PI * 2;
+                    h2h.opponent.angle += oAngleDiff * 0.18;
+                }
+
+                var elapsed = (performance.now() - h2h.countdownStart) / 1000;
+                var remaining = Math.ceil(h2h.countdownDuration - elapsed);
+                if (remaining > 0 && remaining <= 5) {
+                    document.getElementById('h2h-countdown-num').textContent = remaining;
+                }
+                if (elapsed >= h2h.countdownDuration) endH2HCountdown();
+            }
+
+            function endH2HCountdown() {
+                if (!h2h.countdownActive) return;
+                h2h.countdownActive = false;
+                document.getElementById('h2h-countdown').classList.remove('active');
+                h2h.active = true;
+                h2h.startTime = performance.now();
+
+                var pdx = player.x - h2h.tx;
+                var pdz = player.z - h2h.tz;
+                h2h.playerStartDist = Math.max(1, Math.sqrt(pdx * pdx + pdz * pdz));
+
+                var odx = h2h.opponent.x - h2h.tx;
+                var odz = h2h.opponent.z - h2h.tz;
+                h2h.oppStartDist = Math.max(1, Math.sqrt(odx * odx + odz * odz));
+
+                document.getElementById('h2h-bar').classList.add('active');
+                document.getElementById('h2h-opp-name').textContent = h2h.opponent.name;
+                document.getElementById('h2h-player-fill').style.width = '0%';
+                document.getElementById('h2h-opp-fill').style.width = '0%';
+                document.getElementById('h2h-player-dist').textContent = Math.round(h2h.playerStartDist) + 'm';
+                document.getElementById('h2h-opp-dist').textContent = Math.round(h2h.oppStartDist) + 'm';
+                showMsg('🚀 冲! 冲向目标!', 1500);
+            }
+
+            function updateH2H(dt) {
+                if (!h2h.active) return;
+                var opp = h2h.opponent;
+                var pdx = player.x - h2h.tx;
+                var pdz = player.z - h2h.tz;
+                var pDist = Math.sqrt(pdx * pdx + pdz * pdz);
+                var odx = opp.x - h2h.tx;
+                var odz = opp.z - h2h.tz;
+                var oDist = Math.sqrt(odx * odx + odz * odz);
+
+                var pProg = Math.max(0, 1 - pDist / h2h.playerStartDist) * 100;
+                var oProg = Math.max(0, 1 - oDist / h2h.oppStartDist) * 100;
+                document.getElementById('h2h-player-fill').style.width = Math.min(100, pProg) + '%';
+                document.getElementById('h2h-opp-fill').style.width = Math.min(100, oProg) + '%';
+                document.getElementById('h2h-player-dist').textContent = Math.round(pDist) + 'm';
+                document.getElementById('h2h-opp-dist').textContent = Math.round(oDist) + 'm';
+
+                var dx = h2h.tx - opp.x;
+                var dz = h2h.tz - opp.z;
+                var dtt = Math.sqrt(dx * dx + dz * dz);
+                if (dtt > 5) {
+                    opp.speed = Math.min(opp.maxSpeed * 0.75, opp.speed + opp.accel * dt * 24);
+                    var ta = Math.atan2(dx, dz);
+                    var diff = ta - opp.angle;
+                    while (diff > Math.PI) diff -= Math.PI * 2;
+                    while (diff < -Math.PI) diff += Math.PI * 2;
+                    opp.angle += diff * 0.05;
+                    opp.x += Math.sin(opp.angle) * opp.speed * dt * 1.2;
+                    opp.z += Math.cos(opp.angle) * opp.speed * dt * 1.2;
+                    opp.y = getTerrainHeight(opp.x, opp.z);
+                }
+
+                if (pDist < 7) { endH2H(true); return; }
+                if (oDist < 7) { endH2H(false); return; }
+                if ((performance.now() - h2h.startTime) / 1000 > h2h.timeout) {
+                    endH2H(pDist <= oDist);
+                }
+            }
+
+            function endH2H(playerWins) {
+                var opp = h2h.opponent;
+                h2h.active = false;
+                player.inH2H = false;
+                document.getElementById('h2h-bar').classList.remove('active');
+                if (opp) opp.inH2H = false;
+
+                if (playerWins) {
+                    if (opp) {
+                        opp.alive = false;
+                        aliveCount--;
+                        updateAliveUI();
+                        career.kills++; career.credits += 800; addCareerXp(40);
+                        matchKills++;
+                    }
+                    var newLv = Math.min(15, Math.max(player.level + 1, opp ? opp.level : player.level));
+                    applyLevel(newLv, 0);
+                    showMsg('🏆 获胜! 升级至 Lv.' + newLv, 2000);
+                    checkGameEnd();
+                } else {
+                    player.alive = false;
+                    gameActive = false;
+                    gameFinished = true;
+                    showMsg('💥 你被淘汰了...', 5000);
+                    applyRankedResult(false, matchKills);
+                }
+                h2h.opponent = null;
+            }
+
+            function triggerFinalShowdown() {
+                if (finalShowdown.triggered) return;
+                finalShowdown.triggered = true;
+                finalShowdown.active = true;
+                finalShowdown.finished = false;
+                finalShowdown.startTime = performance.now();
+
+                var angle = Math.random() * Math.PI * 2;
+                var dist = zone.radius * 0.3 + Math.random() * zone.radius * 0.5;
+                finalShowdown.centerX = zone.cx + Math.cos(angle) * dist;
+                finalShowdown.centerZ = zone.cz + Math.sin(angle) * dist;
+                finalShowdown.radius = 50;
+
+                var pdx = player.x - finalShowdown.centerX;
+                var pdz = player.z - finalShowdown.centerZ;
+                finalShowdown.playerStartDist = Math.max(1, Math.sqrt(pdx * pdx + pdz * pdz));
+
+                document.getElementById('final-banner').classList.add('active');
+                document.getElementById('final-progress').classList.add('active');
+                showMsg('🔥 最终决赛! 冲向终点!', 3000);
+
+                for (var i = 0; i < opponents.length; i++) {
+                    var o = opponents[i];
+                    if (!o.alive || o.inH2H) continue;
+                    o.targetX = finalShowdown.centerX;
+                    o.targetZ = finalShowdown.centerZ;
+                    o.retargetTimer = 999;
+                }
+            }
+
+            function updateFinalShowdown(dt) {
+                if (!finalShowdown.active || !gameActive) return;
+                var pdx = player.x - finalShowdown.centerX;
+                var pdz = player.z - finalShowdown.centerZ;
+                var pDist = Math.sqrt(pdx * pdx + pdz * pdz);
+
+                var progress = Math.max(0, 1 - pDist / finalShowdown.playerStartDist) * 100;
+                document.getElementById('final-fill').style.width = Math.min(100, progress) + '%';
+                document.getElementById('final-dist').textContent = Math.round(pDist) + 'm';
+
+                if (pDist < 8 && !finalShowdown.finished) {
+                    finalShowdown.finished = true;
+                    gameActive = false;
+                    gameFinished = true;
+                    career.wins++; career.credits += 5000; addCareerXp(120);
+                    refreshHomeStats();
+                    showMsg('🏆 冠军! 你是淘汰之王!', 5000);
+                    applyRankedResult(true, matchKills);
+                    return;
+                }
+
+                var allReached = true;
+                for (var i = 0; i < opponents.length; i++) {
+                    var o = opponents[i];
+                    if (!o.alive) continue;
+                    var odx = o.x - finalShowdown.centerX;
+                    var odz = o.z - finalShowdown.centerZ;
+                    if (Math.sqrt(odx * odx + odz * odz) > 8) {
+                        allReached = false;
+                        break;
+                    }
+                }
+                if (allReached && !finalShowdown.finished) {
+                    finalShowdown.finished = true;
+                    player.alive = false;
+                    gameActive = false;
+                    gameFinished = true;
+                    showMsg('💥 被对手抢先到达终点...', 5000);
+                    applyRankedResult(false, matchKills);
+                }
+            }
+
+            function checkGameEnd() {
+                if (!gameActive) return;
+                if (aliveCount <= 1 && player.alive) {
+                    gameActive = false;
+                    gameFinished = true;
+                    career.wins++; career.credits += 5000; addCareerXp(120);
+                    refreshHomeStats();
+                    showMsg('🏆 你是淘汰之王!', 5000);
+                    playSfx('win', 0.9);
+                    applyRankedResult(true, matchKills);
+                    return;
+                }
+                if (!finalShowdown.triggered && zone.stage >= zone.maxStage && aliveCount <= 8) {
+                    triggerFinalShowdown();
+                }
+            }
+
+            function updateZone(dt) {
+                if (!zone.active || !gameActive) return;
+                if (gameMode !== 'eliminator') return;
+                if (finalShowdown.active) { updateFinalShowdown(dt); return; }
+
+                zone.stageTimer += dt;
+                if (zone.stageTimer >= zone.stageDuration && zone.stage < zone.maxStage) {
+                    zone.stage++;
+                    zone.stageTimer = 0;
+                    zone.targetRadius = zone.radius * (0.55 + Math.random() * 0.1);
+                    var maxOff = (zone.radius - zone.targetRadius) * 0.9;
+                    zone.cx += (Math.random() - 0.5) * maxOff * 2;
+                    zone.cz += (Math.random() - 0.5) * maxOff * 2;
+                    showMsg('⚠️ 缩圈 第 ' + zone.stage + ' 阶段', 2000);
+                }
+
+                if (zone.radius > zone.targetRadius) {
+                    zone.radius = Math.max(zone.targetRadius, zone.radius - zone.shrinkRate * dt);
+                }
+
+                var pdx = wrapDelta(player.x - zone.cx);
+                var pdz = wrapDelta(player.z - zone.cz);
+                var pd = Math.sqrt(pdx * pdx + pdz * pdz);
+                var zv = document.getElementById('zone-val');
+
+                if (pd > zone.radius && player.alive) {
+                    zone.outsideTimeLeft -= dt;
+                    zv.textContent = Math.ceil(zone.outsideTimeLeft) + 's';
+                    zv.style.color = '#ff3333';
+                    if (zone.outsideTimeLeft <= 0) {
+                        player.alive = false;
+                        gameActive = false;
+                        gameFinished = true;
+                        showMsg('💥 圈外10秒淘汰...', 5000);
+                        applyRankedResult(false, matchKills);
+                    }
+                } else {
+                    zone.outsideTimeLeft = OUTSIDE_LIMIT;
+                    zv.textContent = zone.stage < zone.maxStage ? '安全' : '决赛圈';
+                    zv.style.color = '#ffaa00';
+                }
+
+                for (var i = 0; i < opponents.length; i++) {
+                    var o = opponents[i];
+                    if (!o.alive) continue;
+                    var ddx = o.x - zone.cx;
+                    var ddz = o.z - zone.cz;
+                    var d = Math.sqrt(ddx * ddx + ddz * ddz);
+                    if (d > zone.radius + 30 && Math.random() < 0.008) {
+                        o.alive = false;
+                        aliveCount--;
+                        updateAliveUI();
+                    }
+                }
+                checkGameEnd();
+            }
+
+            function getDayColors() {
+                var p = dayProgress;
+                var isNight = (p < 0.15 || p > 0.85);
+                var isDawn = (p >= 0.15 && p < 0.3);
+                var isNoon = (p >= 0.3 && p < 0.7);
+                var skyTop, skyMid, skyBot, ground1, ground2, sunColor, sunX, sunY, sunIntensity;
+
+                if (isNight) {
+                    skyTop = '#05051a'; skyMid = '#0a0a25'; skyBot = '#151530';
+                    ground1 = '#0a100a'; ground2 = '#050a05';
+                    sunColor = '#8899cc'; sunX = 0.5; sunY = 0.1; sunIntensity = 0.2;
+                } else if (isDawn) {
+                    var t = (p - 0.15) / 0.15;
+                    skyTop = lerpColor('#0a0a25', '#3a2a4a', t);
+                    skyMid = lerpColor('#151530', '#cc6633', t);
+                    skyBot = lerpColor('#151530', '#ffaa55', t);
+                    ground1 = lerpColor('#0a100a', '#2a2010', t);
+                    ground2 = lerpColor('#050a05', '#150a05', t);
+                    sunColor = '#ff8844'; sunX = 0.2 + t * 0.3; sunY = 0.4 - t * 0.2; sunIntensity = 0.4 + t * 0.4;
+                } else if (isNoon) {
+                    skyTop = '#1a3a6a'; skyMid = '#4a8acc'; skyBot = '#88bbee';
+                    ground1 = '#3a5a2a'; ground2 = '#1a2a1a';
+                    sunColor = '#ffeeaa'; sunX = 0.5; sunY = 0.15; sunIntensity = 1.0;
+                } else {
+                    var t2 = (p - 0.7) / 0.15;
+                    skyTop = lerpColor('#1a3a6a', '#2a1a3a', t2);
+                    skyMid = lerpColor('#4a8acc', '#ff5533', t2);
+                    skyBot = lerpColor('#88bbee', '#ffaa66', t2);
+                    ground1 = lerpColor('#3a5a2a', '#2a1a0a', t2);
+                    ground2 = lerpColor('#1a2a1a', '#0a0505', t2);
+                    sunColor = '#ff6633'; sunX = 0.5 + t2 * 0.3; sunY = 0.15 + t2 * 0.25; sunIntensity = 1.0 - t2 * 0.6;
+                }
+
+                return { skyTop: skyTop, skyMid: skyMid, skyBot: skyBot, ground1: ground1, ground2: ground2,
+                    sunColor: sunColor, sunX: sunX, sunY: sunY, sunIntensity: sunIntensity };
+            }
+
+            function lerpColor(c1, c2, t) {
+                var a = parseRGB(c1);
+                var b = parseRGB(c2);
+                var r = Math.round(a[0] + (b[0] - a[0]) * t);
+                var g = Math.round(a[1] + (b[1] - a[1]) * t);
+                var bl = Math.round(a[2] + (b[2] - a[2]) * t);
+                return 'rgb(' + r + ',' + g + ',' + bl + ')';
+            }
+
+            var camX = 0, camZ = 0, camY = 0;
+            var camHeightOffset = 4.6;
+            var camView = 0;
+            var VIEW_NAMES = ['第三视角', '第二视角', '第一视角'];
+
+            function cycleView() {
+                camView = (camView + 1) % 3;
+                showMsg(VIEW_NAMES[camView], 900);
+                var vbt = document.getElementById('view-btn-txt');
+                if (vbt) vbt.textContent = VIEW_NAMES[camView];
+            }
+
+            function updateCamera(dt) {
+                var kFollow = 1 - Math.exp(-7.5 * dt);
+                var kRigid = 1 - Math.exp(-16 * dt);
+                if (camView === 0) {
+                    var extraDist = player.airborne ? player.airborneTime * 2 : 0;
+                    var back = CAM_BACK + extraDist;
+                    var targetX = player.x - Math.sin(player.angle) * back;
+                    var targetZ = player.z - Math.cos(player.angle) * back;
+                    camX += (targetX - camX) * kFollow;
+                    camZ += (targetZ - camZ) * kFollow;
+                    var targetY = player.y + camHeightOffset + (player.airborne ? 2 : 0);
+                    camY += (targetY - camY) * kFollow;
+                    var camGround = getTerrainHeight(camX, camZ) + 3.0;
+                    if (camY < camGround) camY = camGround;
+                } else if (camView === 1) {
+                    var tx1 = player.x + Math.sin(player.angle) * 1.9;
+                    var tz1 = player.z + Math.cos(player.angle) * 1.9;
+                    var ty1 = player.y + 1.55;
+                    camX += (tx1 - camX) * kRigid;
+                    camZ += (tz1 - camZ) * kRigid;
+                    camY += (ty1 - camY) * kRigid;
+                    var g1 = getTerrainHeight(camX, camZ) + 1.2;
+                    if (camY < g1) camY = g1;
+                } else {
+                    var tx2 = player.x + Math.sin(player.angle) * 0.15;
+                    var tz2 = player.z + Math.cos(player.angle) * 0.15;
+                    var ty2 = player.y + 1.38;
+                    camX += (tx2 - camX) * kRigid;
+                    camZ += (tz2 - camZ) * kRigid;
+                    camY += (ty2 - camY) * kRigid;
+                    var g2 = getTerrainHeight(camX, camZ) + 1.05;
+                    if (camY < g2) camY = g2;
+                }
+            }
+
+            var WORLD_PERIOD = WORLD_SIZE * 2;
+            function wrapDelta(v) {
+                return v - WORLD_PERIOD * Math.round(v / WORLD_PERIOD);
+            }
+            function wrapPos(v) {
+                var h = WORLD_SIZE;
+                return (((v + h) % WORLD_PERIOD) + WORLD_PERIOD) % WORLD_PERIOD - h;
+            }
+
+            function worldToScreen(wx, wz, wy) {
+                var dx = wrapDelta(wx - camX);
+                var dz = wrapDelta(wz - camZ);
+                if (wy === undefined) wy = getTerrainHeight(wx, wz);
+                if (three3dReady && threeCamera) {
+                    _v3.set(camX + dx, wy, camZ + dz);
+                    _v3.applyMatrix4(threeCamera.matrixWorldInverse);
+                    if (_v3.z > -1.5) return null;
+                    var depth = -_v3.z;
+                    _v3.applyMatrix4(threeCamera.projectionMatrix);
+                    return {
+                        x: (_v3.x * 0.5 + 0.5) * W,
+                        y: (0.5 - _v3.y * 0.5) * H,
+                        scale: FOCAL / depth, dist: depth, worldY: wy
+                    };
+                }
+                var cosA = Math.cos(player.angle);
+                var sinA = Math.sin(player.angle);
+                var rx = dz * sinA - dx * cosA;
+                var rz = dx * sinA + dz * cosA;
+                if (rz < 1.5) return null;
+                var sx = W / 2 + (rx / rz) * FOCAL + frameShakeX;
+                var heightDiff = camY - wy;
+                var sy = HORIZON_Y + (heightDiff / rz) * FOCAL + frameShakeY;
+                var scale = FOCAL / rz;
+                return { x: sx, y: sy, scale: scale, dist: rz, worldY: wy };
+            }
+
+            function roundRect(c, x, y, w, h, r) {
+                if (r > w / 2) r = w / 2;
+                if (r > h / 2) r = h / 2;
+                c.beginPath();
+                c.moveTo(x + r, y);
+                c.lineTo(x + w - r, y);
+                c.quadraticCurveTo(x + w, y, x + w, y + r);
+                c.lineTo(x + w, y + h - r);
+                c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+                c.lineTo(x + r, y + h);
+                c.quadraticCurveTo(x, y + h, x, y + h - r);
+                c.lineTo(x, y + r);
+                c.quadraticCurveTo(x, y, x + r, y);
+                c.closePath();
+            }
+
+            function shadeColor(color, percent) {
+                var src = parseRGB(color);
+                var r = src[0], g = src[1], b = src[2];
+                r = Math.max(0, Math.min(255, r + Math.round(r * percent / 100)));
+                g = Math.max(0, Math.min(255, g + Math.round(g * percent / 100)));
+                b = Math.max(0, Math.min(255, b + Math.round(b * percent / 100)));
+                return 'rgb(' + r + ',' + g + ',' + b + ')';
+            }
+
+            var time = 0;
+
+            function render(dt) {
+                time += dt || 0.016;
+                dayProgress += daySpeed * (dt || 0.016);
+                if (dayProgress >= 1) dayProgress -= 1;
+                if (dayProgress < 0) dayProgress += 1;
+
+                if (camShake > 0.001) {
+                    var sh = camShake * camShake * 10;
+                    frameShakeX = (Math.random() - 0.5) * sh;
+                    frameShakeY = (Math.random() - 0.5) * sh;
+                } else { frameShakeX = 0; frameShakeY = 0; }
+
+                updateCamera(dt || 0.016);
+                var colors = getDayColors();
+
+                lightMul = 0.35 + 0.65 * colors.sunIntensity;
+                var sxA = (colors.sunX - 0.5) * Math.PI * 1.6;
+                sunDir.x = Math.sin(sxA) * 0.85;
+                sunDir.z = -0.35;
+                sunDir.y = 0.35 + 0.65 * Math.cos((colors.sunY - 0.2) * Math.PI);
+                var sl = Math.sqrt(sunDir.x * sunDir.x + sunDir.y * sunDir.y + sunDir.z * sunDir.z);
+                sunDir.x /= sl; sunDir.y /= sl; sunDir.z /= sl;
+                var fc = parseRGB(colors.skyBot);
+                fogArr[0] = fc[0]; fogArr[1] = fc[1]; fogArr[2] = fc[2];
+                fogHex = colors.skyBot;
+                nightGlow = colors.sunIntensity < 0.5 ? Math.min(1, (0.5 - colors.sunIntensity) / 0.32) : 0;
+
+                if (three3dReady && threeRenderer) {
+                    updateThree(dt, colors);
+                    ctx.clearRect(0, 0, W, H);
+                    if (!player.alive) {
+                        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+                        ctx.fillRect(0, 0, W, H);
+                        drawMinimap();
+                        return;
+                    }
+                    drawHud3d();
+                    drawMinimap();
+                    return;
+                }
+
+                var skyGrad = ctx.createLinearGradient(0, 0, 0, HORIZON_Y);
+                skyGrad.addColorStop(0, colors.skyTop);
+                skyGrad.addColorStop(0.3, colors.skyMid);
+                skyGrad.addColorStop(0.7, colors.skyBot);
+                skyGrad.addColorStop(1, lerpColor(colors.skyBot, '#ffffff', 0.15));
+                ctx.fillStyle = skyGrad;
+                ctx.fillRect(0, 0, W, HORIZON_Y);
+
+                drawSkyExtras(colors);
+
+                var sunX = W * colors.sunX;
+                var sunY = HORIZON_Y * colors.sunY;
+                var sunSize = 30 + colors.sunIntensity * 20;
+                var sunGlow = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, sunSize * 6);
+                sunGlow.addColorStop(0, colors.sunColor);
+                sunGlow.addColorStop(0.1, 'rgba(255, 200, 100, ' + (colors.sunIntensity * 0.7) + ')');
+                sunGlow.addColorStop(0.3, 'rgba(255, 160, 80, ' + (colors.sunIntensity * 0.35) + ')');
+                sunGlow.addColorStop(1, 'rgba(255, 200, 100, 0)');
+                ctx.fillStyle = sunGlow;
+                ctx.beginPath();
+                ctx.arc(sunX, sunY, sunSize * 6, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = colors.sunColor;
+                ctx.beginPath();
+                ctx.arc(sunX, sunY, sunSize, 0, Math.PI * 2);
+                ctx.fill();
+
+                var horizonGlow = ctx.createLinearGradient(0, HORIZON_Y - 80, 0, HORIZON_Y + 80);
+                horizonGlow.addColorStop(0, 'rgba(255, 180, 80, 0)');
+                horizonGlow.addColorStop(0.5, 'rgba(255, 180, 80, ' + (colors.sunIntensity * 0.25) + ')');
+                horizonGlow.addColorStop(1, 'rgba(255, 180, 80, 0)');
+                ctx.fillStyle = horizonGlow;
+                ctx.fillRect(0, HORIZON_Y - 80, W, 160);
+
+                var groundTop = lerpColor(colors.ground1, colors.skyBot, 0.88);
+                var groundGrad = ctx.createLinearGradient(0, HORIZON_Y, 0, H);
+                groundGrad.addColorStop(0, groundTop);
+                groundGrad.addColorStop(0.1, lerpColor(groundTop, colors.ground1, 0.6));
+                groundGrad.addColorStop(0.3, colors.ground1);
+                groundGrad.addColorStop(0.6, colors.ground2);
+                groundGrad.addColorStop(1, '#030503');
+                ctx.fillStyle = groundGrad;
+                ctx.fillRect(0, HORIZON_Y, W, H - HORIZON_Y);
+
+                if (!player.alive) {
+                    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+                    ctx.fillRect(0, 0, W, H);
+                    drawMinimap();
+                    return;
+                }
+
+                drawTerrain();
+                drawSkidMarks();
+                if (gameMode === 'eliminator') drawZoneRing();
+                if (finalShowdown.active) drawFinalTarget();
+
+                drawParticles();
+                drawTargetIndicator();
+
+                if (gameMode === 'eliminator' && zone.active && player.alive) {
+                    var vgx = wrapDelta(player.x - zone.cx), vgz = wrapDelta(player.z - zone.cz);
+                    if (vgx * vgx + vgz * vgz > zone.radius * zone.radius) {
+                        var vg2 = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.32, W / 2, H / 2, Math.max(W, H) * 0.72);
+                        vg2.addColorStop(0, 'rgba(255,30,30,0)');
+                        vg2.addColorStop(1, 'rgba(255,20,20,0.42)');
+                        ctx.fillStyle = vg2;
+                        ctx.fillRect(0, 0, W, H);
+                        ctx.fillStyle = 'rgba(255,80,80,' + (0.55 + Math.sin(time * 6) * 0.35).toFixed(3) + ')';
+                        ctx.font = '800 18px "Segoe UI", sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.fillText('⚠ 返回安全区！', W / 2, H * 0.22);
+                        ctx.textAlign = 'left';
+                    }
+                }
+
+                var renderList = [];
+
+                for (var bi = 0; bi < billboards.length; bi++) {
+                    var bb = billboards[bi];
+                    var bbs = worldToScreen(bb.x, bb.z, bb.y);
+                    if (bbs && bbs.dist < VIEW_DIST) renderList.push({ type: 'billboard', screen: bbs, data: bb });
+                }
+
+                for (var ti = 0; ti < trees.length; ti++) {
+                    var t = trees[ti];
+                    var ts = worldToScreen(t.x, t.z, t.y);
+                    if (ts && ts.dist < VIEW_DIST) renderList.push({ type: 'tree', screen: ts, data: t });
+                }
+
+                for (var bj = 0; bj < buildings.length; bj++) {
+                    var b = buildings[bj];
+                    var bs = worldToScreen(b.x, b.z, b.y);
+                    if (bs && bs.dist < VIEW_DIST) renderList.push({ type: 'building', screen: bs, data: b });
+                }
+
+                for (var i = 0; i < drops.length; i++) {
+                    var d = drops[i];
+                    if (d.collected) continue;
+                    var s = worldToScreen(d.x, d.z, d.y);
+                    if (s && s.dist < VIEW_DIST) renderList.push({ type: 'drop', screen: s, data: d });
+                }
+
+                for (var j = 0; j < opponents.length; j++) {
+                    var o = opponents[j];
+                    if (!o.alive) continue;
+                    var s2 = worldToScreen(o.x, o.z, o.y);
+                    if (s2 && s2.dist < VIEW_DIST) renderList.push({ type: 'opp', screen: s2, data: o });
+                }
+
+                remotePlayers.forEach(function(rp) {
+                    if (!rp.alive) return;
+                    var s3 = worldToScreen(rp.x, rp.z, rp.y);
+                    if (s3 && s3.dist < VIEW_DIST) renderList.push({ type: 'remote', screen: s3, data: rp });
+                });
+
+                if (h2h.active) {
+                    var s4 = worldToScreen(h2h.tx, h2h.tz);
+                    if (s4 && s4.dist < VIEW_DIST) renderList.push({ type: 'target', screen: s4, data: null });
+                }
+
+                renderList.sort(function(a, b) { return b.screen.dist - a.screen.dist; });
+
+                for (var k = 0; k < renderList.length; k++) {
+                    var item = renderList[k];
+                    if (item.type === 'billboard') drawBillboard(item.screen, item.data);
+                    else if (item.type === 'tree') drawTree(item.screen, item.data);
+                    else if (item.type === 'building') drawBuilding(item.screen, item.data);
+                    else if (item.type === 'drop') drawDrop(item.screen);
+                    else if (item.type === 'opp') {
+                        drawCar3D(item.screen, item.data.color, false, false, item.data.carConfig);
+                        drawLevelTag(item.screen, item.data.level, item.data.hp);
+                    }
+                    else if (item.type === 'remote') {
+                        drawCar3D(item.screen, item.data.color || '#66ddff', false, true, item.data.carConfig || CAR_PACKS[0]);
+                        drawLevelTag(item.screen, item.data.level || 1, null);
+                    }
+                    else if (item.type === 'target') drawTarget(item.screen);
+                }
+
+                drawPlayerCar();
+                if (player.speed > player.maxSpeed * 0.5) drawSpeedLines();
+                drawMinimap();
+            }
+
+            function drawHud3d() {
+                drawSkidMarks();
+                if (finalShowdown.active) drawFinalTarget();
+                drawParticles();
+                drawTargetIndicator();
+                if (camView !== 0) drawCockpitOverlay();
+
+                for (var j = 0; j < opponents.length; j++) {
+                    var o = opponents[j];
+                    if (!o.alive || o.inH2H) continue;
+                    var s2 = worldToScreen(o.x, o.z, o.y);
+                    if (s2 && s2.dist < VIEW_DIST) drawLevelTag(s2, o.level, o.hp);
+                }
+                remotePlayers.forEach(function(rp) {
+                    if (!rp.alive) return;
+                    var s3 = worldToScreen(rp.x, rp.z, rp.y);
+                    if (s3 && s3.dist < VIEW_DIST) drawLevelTag(s3, rp.level || 1, null);
+                });
+                for (var i = 0; i < drops.length; i++) {
+                    var d = drops[i];
+                    if (d.collected) continue;
+                    var s = worldToScreen(d.x, d.z, d.y + 1.6);
+                    if (s && s.dist < VIEW_DIST) drawDrop(s);
+                }
+                if (h2h.active) {
+                    var s4 = worldToScreen(h2h.tx, h2h.tz);
+                    if (s4 && s4.dist < VIEW_DIST) drawTarget(s4);
+                }
+
+                if (levelGoal && levelGoal.wps && gameActive) {
+                    var _nwp = levelGoal.wps[levelGoal.have];
+                    if (_nwp) {
+                        var _wdx = wrapDelta(_nwp.x - player.x), _wdz = wrapDelta(_nwp.z - player.z);
+                        var _wdist = Math.sqrt(_wdx * _wdx + _wdz * _wdz);
+                        var _swp = worldToScreen(_nwp.x, _nwp.z, getTerrainHeight(_nwp.x, _nwp.z) + 8);
+                        var _mg = 70;
+                        var _onScr = _swp && _swp.dist < VIEW_DIST * 2 &&
+                            _swp.x > _mg && _swp.x < W - _mg && _swp.y > _mg && _swp.y < H - _mg;
+                        if (_onScr) {
+                            var _pr2 = 1 + Math.sin(time * 5) * 0.15;
+                            var _rr2 = Math.max(12, _swp.scale * 3.0) * _pr2;
+                            ctx.strokeStyle = 'rgba(40,230,255,0.30)'; ctx.lineWidth = 12;
+                            ctx.beginPath(); ctx.arc(_swp.x, _swp.y, _rr2, 0, Math.PI * 2); ctx.stroke();
+                            ctx.strokeStyle = '#28e6ff'; ctx.lineWidth = 3.5;
+                            ctx.beginPath(); ctx.arc(_swp.x, _swp.y, _rr2, 0, Math.PI * 2); ctx.stroke();
+                            ctx.fillStyle = 'rgba(40,230,255,0.85)';
+                            ctx.beginPath(); ctx.arc(_swp.x, _swp.y, _rr2 * 0.28, 0, Math.PI * 2); ctx.fill();
+                            ctx.fillStyle = 'rgba(210,250,255,0.95)';
+                            ctx.font = '800 15px "Segoe UI", sans-serif';
+                            ctx.textAlign = 'center';
+                            ctx.fillText(Math.round(_wdist) + 'm', _swp.x, _swp.y - _rr2 - 9);
+                            ctx.textAlign = 'left';
+                        } else {
+                            var _sx, _sy;
+                            if (_swp && _swp.dist < VIEW_DIST * 2) {
+                                _sx = _swp.x - W * 0.5; _sy = _swp.y - H * 0.5;
+                            } else {
+                                var _rel = Math.atan2(_wdx, _wdz) - (player.angle || 0);
+                                _sx = Math.sin(_rel); _sy = -Math.cos(_rel);
+                            }
+                            var _ln = Math.sqrt(_sx * _sx + _sy * _sy);
+                            if (_ln < 0.001) { _sx = 0; _sy = -1; _ln = 1; }
+                            _sx /= _ln; _sy /= _ln;
+                            var _rad = Math.min(W, H) * 0.37;
+                            var _ax = W * 0.5 + _sx * _rad, _ay = H * 0.5 + _sy * _rad;
+                            var _pa = Math.atan2(_sy, _sx);
+                            ctx.save();
+                            ctx.translate(_ax, _ay);
+                            ctx.rotate(_pa);
+                            ctx.fillStyle = 'rgba(40,230,255,0.28)';
+                            ctx.beginPath(); ctx.moveTo(20, 0); ctx.lineTo(-12, -15); ctx.lineTo(-12, 15); ctx.closePath(); ctx.fill();
+                            ctx.fillStyle = '#28e6ff';
+                            ctx.beginPath(); ctx.moveTo(15, 0); ctx.lineTo(-9, -11); ctx.lineTo(-9, 11); ctx.closePath(); ctx.fill();
+                            ctx.restore();
+                            ctx.fillStyle = 'rgba(210,250,255,0.95)';
+                            ctx.font = '800 14px "Segoe UI", sans-serif';
+                            ctx.textAlign = 'center';
+                            ctx.fillText(Math.round(_wdist) + 'm', _ax, _ay + 34);
+                            ctx.textAlign = 'left';
+                        }
+                    }
+                }
+
+                if (gameMode === 'eliminator' && zone.active) {
+                    var zdx = wrapDelta(player.x - zone.cx), zdz = wrapDelta(player.z - zone.cz);
+                    if (zdx * zdx + zdz * zdz > zone.radius * zone.radius) {
+                        var vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.32, W / 2, H / 2, Math.max(W, H) * 0.72);
+                        vg.addColorStop(0, 'rgba(255,30,30,0)');
+                        vg.addColorStop(1, 'rgba(255,20,20,0.42)');
+                        ctx.fillStyle = vg;
+                        ctx.fillRect(0, 0, W, H);
+                        ctx.fillStyle = 'rgba(255,80,80,' + (0.55 + Math.sin(time * 6) * 0.35).toFixed(3) + ')';
+                        ctx.font = '800 18px "Segoe UI", sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.fillText('⚠ 返回安全区！', W / 2, H * 0.22);
+                        ctx.textAlign = 'left';
+                    }
+                }
+
+                if (player.speed > player.maxSpeed * 0.5) drawSpeedLines();
+            }
+
+            function drawLevelTag(screen, level, hp) {
+                if (!screen || screen.dist > 700) return;
+                var sc = screen.scale;
+                if (sc < 0.55) return;
+                var lv = level || 1;
+                var tierCol = lv >= 16 ? '#c86bff' : lv >= 11 ? '#ffb020' : lv >= 6 ? '#4da6ff' : '#5ad85a';
+                var y = screen.y - 26 * sc - 30;
+                if (y < 12) return;
+                var label = 'Lv.' + lv;
+                ctx.font = '700 ' + Math.max(9, Math.min(15, 11 * sc)) + 'px "Segoe UI", sans-serif';
+                var tw = ctx.measureText(label).width;
+                var bw = tw + 14;
+                var bh = 17;
+                ctx.fillStyle = 'rgba(0,0,0,0.62)';
+                ctx.beginPath();
+                roundRect(ctx, screen.x - bw / 2, y, bw, bh, 5);
+                ctx.fill();
+                ctx.strokeStyle = tierCol;
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+                ctx.fillStyle = tierCol;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(label, screen.x, y + bh / 2 + 0.5);
+                if (hp !== null && hp !== undefined) {
+                    var hpw = bw;
+                    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+                    ctx.fillRect(screen.x - hpw / 2, y + bh + 3, hpw, 4);
+                    ctx.fillStyle = hp > 0.6 ? '#5ad85a' : hp > 0.3 ? '#ffcc33' : '#ff4444';
+                    ctx.fillRect(screen.x - hpw / 2, y + bh + 3, hpw * Math.max(0, Math.min(1, hp)), 4);
+                }
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'alphabetic';
+            }
+
+            function drawTargetIndicator() {
+                if (gameMode !== 'eliminator' || !gameActive || h2h.active || h2h.countdownActive) return;
+                var best = null, bestD = Infinity;
+                for (var i = 0; i < opponents.length; i++) {
+                    var o = opponents[i];
+                    if (!o.alive || o.inH2H) continue;
+                    var tdx = wrapDelta(o.x - player.x), tdz = wrapDelta(o.z - player.z);
+                    var dd = tdx * tdx + tdz * tdz;
+                    if (dd < bestD) { bestD = dd; best = o; }
+                }
+                if (!best) return;
+                var dx2 = wrapDelta(best.x - player.x), dz2 = wrapDelta(best.z - player.z);
+                var cosA = Math.cos(player.angle), sinA = Math.sin(player.angle);
+                var rx = dz2 * sinA - dx2 * cosA;
+                var rz = dx2 * sinA + dz2 * cosA;
+                var distM = Math.sqrt(bestD);
+                if (rz > 5 && distM < VIEW_DIST) {
+                    var sx = W / 2 + (rx / rz) * FOCAL;
+                    if (sx > 70 && sx < W - 70) return;
+                }
+                var dirLen = Math.sqrt(rx * rx + rz * rz) || 1;
+                var ux = rx / dirLen, uz = rz / dirLen;
+                var R = Math.min(W, H) * 0.33;
+                var ax = W / 2 + ux * R;
+                var ay = H / 2 - uz * R;
+                var lv = best.level || 1;
+                var tierCol = lv <= 5 ? '#4be08a' : lv <= 10 ? '#58b6ff' : lv <= 15 ? '#ffd85c' : '#c07bff';
+                ctx.save();
+                ctx.translate(ax, ay);
+                ctx.rotate(Math.atan2(-uz, ux) + Math.PI / 2);
+                ctx.fillStyle = tierCol;
+                ctx.globalAlpha = 0.92;
+                ctx.beginPath();
+                ctx.moveTo(0, -17);
+                ctx.lineTo(11, 7);
+                ctx.lineTo(0, 1);
+                ctx.lineTo(-11, 7);
+                ctx.closePath();
+                ctx.fill();
+                ctx.globalAlpha = 1;
+                ctx.restore();
+                ctx.font = 'bold 11px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillStyle = tierCol;
+                ctx.fillText('Lv.' + lv + ' · ' + Math.round(distM) + 'm', ax, ay + 26);
+            }
+
+            function drawParticles() {                for (var i = 0; i < particles.length; i++) {
+                    var p = particles[i];
+                    var s = worldToScreen(p.x, p.z, p.y);
+                    if (!s || s.dist > VIEW_DIST) continue;
+                    var growT = 1 - p.life;
+                    var size = Math.min(36, Math.max(1, s.scale * p.size * 0.26 * (1 + growT * (p.grow || 0))));
+                    var alpha = p.life * (p.kind === 'spark' ? 0.95 : 0.42);
+                    if (p.kind === 'spark') {
+                        ctx.fillStyle = p.color + alpha.toFixed(3) + ')';
+                        ctx.beginPath();
+                        ctx.arc(s.x, s.y, Math.max(1, size * 0.5), 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.fillStyle = 'rgba(255,255,240,' + (alpha * 0.9).toFixed(3) + ')';
+                        ctx.beginPath();
+                        ctx.arc(s.x, s.y, Math.max(0.6, size * 0.22), 0, Math.PI * 2);
+                        ctx.fill();
+                        continue;
+                    }
+                    var r = size;
+                    var grad = ctx.createRadialGradient(s.x, s.y, r * 0.15, s.x, s.y, r);
+                    grad.addColorStop(0, p.color + (alpha * 0.85).toFixed(3) + ')');
+                    grad.addColorStop(0.55, p.color + (alpha * 0.45).toFixed(3) + ')');
+                    grad.addColorStop(1, p.color + '0)');
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+
+            function drawTerrain() {
+                var cellSize = TERRAIN_CELL;
+                var range = RENDER_RANGE;
+                var startX = Math.floor((camX - range * cellSize) / cellSize) * cellSize;
+                var startZ = Math.floor((camZ - range * cellSize) / cellSize) * cellSize;
+
+                var cells = [];
+                for (var i = 0; i < range * 2; i++) {
+                    for (var j = 0; j < range * 2; j++) {
+                        var wx = startX + i * cellSize;
+                        var wz = startZ + j * cellSize;
+                        var cx = wx + cellSize / 2;
+                        var cz = wz + cellSize / 2;
+                        var ddx = cx - camX;
+                        var ddz = cz - camZ;
+                        var dist = Math.sqrt(ddx * ddx + ddz * ddz);
+                        if (dist < VIEW_DIST * 1.2) {
+                            cells.push({ wx: wx, wz: wz, dist: dist });
+                        }
+                    }
+                }
+
+                cells.sort(function(a, b) { return b.dist - a.dist; });
+
+                var fr = fogArr[0], fg = fogArr[1], fb = fogArr[2];
+
+                for (var c = 0; c < cells.length; c++) {
+                    var cell = cells[c];
+                    var wx2 = cell.wx;
+                    var wz2 = cell.wz;
+
+                    var p1 = worldToScreen(wx2, wz2);
+                    var p2 = worldToScreen(wx2 + cellSize, wz2);
+                    var p3 = worldToScreen(wx2 + cellSize, wz2 + cellSize);
+                    var p4 = worldToScreen(wx2, wz2 + cellSize);
+
+                    if (!p1 || !p2 || !p3 || !p4) continue;
+
+                    var terrainType = getTerrainType(wx2 + cellSize / 2, wz2 + cellSize / 2);
+                    var terrainInfo = TERRAIN[terrainType];
+
+                    var hA = p1.worldY, hB = p2.worldY, hC = p3.worldY, hD = p4.worldY;
+                    var nx = (hA + hD - hB - hC);
+                    var nz = (hA + hB - hC - hD);
+                    var ny = 2 * cellSize;
+                    var nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+                    var diff = (nx * sunDir.x + ny * sunDir.y + nz * sunDir.z) / nl;
+                    if (diff < 0) diff = 0;
+                    w17Sample(wx2 + cellSize / 2, wz2 + cellSize / 2, _w17);
+                    var aoK = _w17[0];
+                    diff *= _w17[1];
+                    var shade = ((0.45 * aoK + 0.75 * diff) * lightMul + 0.15 * aoK) * 1.22;
+                    var hcC = getTerrainHeight(wx2 + cellSize / 2, wz2 + cellSize / 2);
+                    var rk = 1 - ((hA + hB + hC + hD) * 0.25 - hcC) * 0.02;
+                    if (rk < 0.86) rk = 0.86; else if (rk > 1.14) rk = 1.14;
+                    shade *= rk;
+                    if (shade > 1.30) shade = 1.30;
+                    if (shade < 0.20) shade = 0.20;
+
+                    var base = getTerrainColor(wx2 + cellSize / 2, wz2 + cellSize / 2);
+                    var r = base[0] * shade, g = base[1] * shade, b = base[2] * shade;
+
+                    var avgY = (hA + hB + hC + hD) * 0.25;
+                    var hB2 = avgY * 0.05;
+                    r += hB2; g += hB2; b += hB2;
+
+                    var mottle = fbm(wx2 * 0.014 + 7.7, wz2 * 0.014 + 3.3, 3) - 0.5;
+                    var mo = mottle * 30;
+                    r += mo; g += mo * 1.04; b += mo * 0.84;
+                    var sunFace = (nx * sunDir.x + nz * sunDir.z) / (nl || 1);
+                    r += sunFace * 10;
+                    b -= sunFace * 8;
+
+                    var ft = fogT(cell.dist);
+                    if (ft > 0) {
+                        r += (fr - r) * ft;
+                        g += (fg - g) * ft;
+                        b += (fb - b) * ft;
+                    }
+
+                    ctx.fillStyle = rgbStr(r, g, b);
+                    ctx.beginPath();
+                    ctx.moveTo(p1.x, p1.y);
+                    ctx.lineTo(p2.x, p2.y);
+                    ctx.lineTo(p3.x, p3.y);
+                    ctx.lineTo(p4.x, p4.y);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.strokeStyle = ctx.fillStyle;
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+
+                    var pat = terrainPatterns[terrainType];
+                    if (pat && cell.dist < 620 && ft < 0.5) {
+                        var texAlpha = (1 - cell.dist / 620) * 0.6 * (1 - ft);
+                        if (texAlpha > 0.05) {
+                            var ux = (p2.x - p1.x) / TEX_SIZE, uy = (p2.y - p1.y) / TEX_SIZE;
+                            var vx = (p4.x - p1.x) / TEX_SIZE, vy = (p4.y - p1.y) / TEX_SIZE;
+                            if (typeof pat.setTransform === 'function' && typeof DOMMatrix !== 'undefined') {
+                                pat.setTransform(new DOMMatrix([ux, uy, vx, vy, p1.x, p1.y]));
+                            }
+                            ctx.globalAlpha = texAlpha;
+                            ctx.fillStyle = pat;
+                            ctx.beginPath();
+                            ctx.moveTo(p1.x, p1.y);
+                            ctx.lineTo(p2.x, p2.y);
+                            ctx.lineTo(p3.x, p3.y);
+                            ctx.lineTo(p4.x, p4.y);
+                            ctx.closePath();
+                            ctx.fill();
+                            ctx.globalAlpha = 1;
+                        }
+                    }
+                }
+            }
+
+            function drawBillboard(screen, bb) {
+                if (!screen) return;
+                var sc = screen.scale;
+                if (sc < 0.2) return;
+                var x = screen.x;
+                var y = screen.y;
+                var w = bb.w * sc * 0.8;
+                var h = bb.h * sc * 0.8;
+                if (w < 3) return;
+
+                ctx.save();
+                ctx.translate(x, y);
+
+                ctx.fillStyle = 'rgba(0,0,0,0.4)';
+                ctx.beginPath();
+                ctx.ellipse(0, 0, w * 0.7, w * 0.15, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = '#555555';
+                ctx.fillRect(-w * 0.05, -h * 0.5, w * 0.1, h * 0.5);
+
+                var boardGrad = ctx.createLinearGradient(-w / 2, -h, w / 2, 0);
+                boardGrad.addColorStop(0, shadeColor(bb.color, 20));
+                boardGrad.addColorStop(0.5, bb.color);
+                boardGrad.addColorStop(1, shadeColor(bb.color, -20));
+                ctx.fillStyle = boardGrad;
+                ctx.fillRect(-w / 2, -h * 1.2, w, h);
+
+                ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+                ctx.lineWidth = Math.max(1, w * 0.02);
+                ctx.strokeRect(-w / 2, -h * 1.2, w, h);
+
+                if (w > 20) {
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = 'bold ' + Math.max(6, w * 0.15) + 'px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.shadowColor = 'rgba(0,0,0,0.8)';
+                    ctx.shadowBlur = w * 0.05;
+                    ctx.fillText(bb.text, 0, -h * 0.7);
+                    ctx.shadowBlur = 0;
+                }
+
+                ctx.restore();
+            }
+
+            function drawTree(screen, tree) {
+                if (!screen) return;
+                var sc = screen.scale;
+                if (sc < 0.3) return;
+                var x = screen.x;
+                var y = screen.y;
+                var size = tree.height * sc * 0.5 * (tree.w || 1);
+                if (size < 2) return;
+                var fDist = fogT(screen.dist);
+                var treeColor = fDist > 0 ? mixHex(tree.color, fogHex, fDist) : tree.color;
+                var seed = tree.seed || 0;
+                var type = tree.type || 'oak';
+
+                ctx.save();
+                ctx.translate(x, y);
+
+                ctx.fillStyle = 'rgba(0,0,0,' + (0.4 * (1 - fDist) + 0.1).toFixed(3) + ')';
+                ctx.beginPath();
+                ctx.ellipse(0, 0, size * 0.5, size * 0.15, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                var trunkCol = fDist > 0 ? mixHex('#3a2a1a', fogHex, fDist) : '#3a2a1a';
+
+                if (type === 'pine' || type === 'birch') {
+                    ctx.fillStyle = type === 'birch'
+                        ? (fDist > 0 ? mixHex('#c8c0b0', fogHex, fDist) : '#c8c0b0')
+                        : trunkCol;
+                    ctx.fillRect(-size * 0.06, -size * 0.9, size * 0.12, size * 1.1);
+                    if (type === 'birch') {
+                        ctx.fillStyle = treeColor;
+                        ctx.beginPath();
+                        ctx.ellipse(0, -size * 1.15, size * 0.42, size * 0.5, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.fillStyle = mixHex(treeColor, '#ffffff', 0.18);
+                        ctx.beginPath();
+                        ctx.ellipse(-size * 0.12, -size * 1.3, size * 0.26, size * 0.3, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                    } else {
+                        var tiers = 3 + ((seed | 0) % 2);
+                        for (var t = 0; t < tiers; t++) {
+                            var ty = -size * (0.45 + t * 0.32);
+                            var tw = size * (0.62 - t * 0.11);
+                            ctx.fillStyle = t % 2 === 0 ? treeColor : mixHex(treeColor, '#000000', 0.18);
+                            ctx.beginPath();
+                            ctx.moveTo(0, ty - size * 0.55);
+                            ctx.lineTo(-tw, ty + size * 0.18);
+                            ctx.lineTo(tw, ty + size * 0.18);
+                            ctx.closePath();
+                            ctx.fill();
+                        }
+                        ctx.fillStyle = mixHex(treeColor, '#ffffff', 0.22);
+                        ctx.beginPath();
+                        ctx.moveTo(0, -size * 1.62);
+                        ctx.lineTo(-size * 0.2, -size * 1.15);
+                        ctx.lineTo(size * 0.2, -size * 1.15);
+                        ctx.closePath();
+                        ctx.fill();
+                    }
+                } else if (type === 'palm') {
+                    ctx.strokeStyle = trunkCol;
+                    ctx.lineWidth = Math.max(1.5, size * 0.11);
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    ctx.quadraticCurveTo(size * 0.18, -size * 0.7, size * 0.08, -size * 1.35);
+                    ctx.stroke();
+                    for (var fp = 0; fp < 6; fp++) {
+                        var fa = (fp / 6) * Math.PI * 2 + seed;
+                        var fx2 = Math.cos(fa) * size * 0.62;
+                        var fy2 = -size * 1.35 + Math.sin(fa) * size * 0.22;
+                        ctx.strokeStyle = fp % 2 === 0 ? treeColor : mixHex(treeColor, '#ffffff', 0.15);
+                        ctx.lineWidth = Math.max(1.5, size * 0.1);
+                        ctx.beginPath();
+                        ctx.moveTo(size * 0.08, -size * 1.35);
+                        ctx.quadraticCurveTo(fx2 * 0.5, fy2 - size * 0.2, fx2, fy2 + size * 0.12);
+                        ctx.stroke();
+                    }
+                } else if (type === 'willow') {
+                    ctx.fillStyle = trunkCol;
+                    ctx.fillRect(-size * 0.07, -size * 0.75, size * 0.14, size * 0.95);
+                    ctx.fillStyle = treeColor;
+                    ctx.beginPath();
+                    ctx.ellipse(0, -size * 1.0, size * 0.72, size * 0.5, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle = mixHex(treeColor, '#000000', 0.2);
+                    ctx.lineWidth = Math.max(1, size * 0.05);
+                    for (var wd = 0; wd < 7; wd++) {
+                        var wx2 = (wd / 6 - 0.5) * size * 1.2;
+                        ctx.beginPath();
+                        ctx.moveTo(wx2, -size * 1.1);
+                        ctx.quadraticCurveTo(wx2 + size * 0.06, -size * 0.6, wx2, -size * 0.25);
+                        ctx.stroke();
+                    }
+                    ctx.fillStyle = mixHex(treeColor, '#ffffff', 0.2);
+                    ctx.beginPath();
+                    ctx.ellipse(-size * 0.18, -size * 1.2, size * 0.34, size * 0.24, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (type === 'bush') {
+                    ctx.fillStyle = treeColor;
+                    ctx.beginPath();
+                    ctx.arc(-size * 0.3, -size * 0.3, size * 0.38, 0, Math.PI * 2);
+                    ctx.arc(size * 0.3, -size * 0.28, size * 0.34, 0, Math.PI * 2);
+                    ctx.arc(0, -size * 0.5, size * 0.42, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = mixHex(treeColor, '#ffffff', 0.2);
+                    ctx.beginPath();
+                    ctx.arc(-size * 0.1, -size * 0.6, size * 0.24, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    ctx.fillStyle = trunkCol;
+                    ctx.fillRect(-size * 0.09, -size * 0.7, size * 0.18, size * 0.9);
+                    var off = (seed % 10) / 10;
+                    ctx.fillStyle = treeColor;
+                    ctx.beginPath();
+                    ctx.arc(0, -size * 0.95, size * (0.55 + off * 0.1), 0, Math.PI * 2);
+                    ctx.arc(-size * 0.42, -size * 0.78, size * 0.36, 0, Math.PI * 2);
+                    ctx.arc(size * 0.42, -size * 0.8, size * 0.34, 0, Math.PI * 2);
+                    if (type === 'maple') ctx.arc(size * 0.1, -size * 1.3, size * 0.3, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = mixHex(treeColor, '#ffffff', 0.16);
+                    ctx.beginPath();
+                    ctx.arc(-size * 0.2, -size * 1.1, size * 0.32, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = mixHex(treeColor, '#ffffff', 0.3);
+                    ctx.beginPath();
+                    ctx.arc(-size * 0.28, -size * 1.18, size * 0.16, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                ctx.restore();
+            }
+
+            function fillQuadPath(q) {
+                ctx.beginPath();
+                ctx.moveTo(q[0].x, q[0].y);
+                ctx.lineTo(q[1].x, q[1].y);
+                ctx.lineTo(q[2].x, q[2].y);
+                ctx.lineTo(q[3].x, q[3].y);
+                ctx.closePath();
+            }
+            function quadPt(q, u, v) {
+                var tx = q[0].x + (q[1].x - q[0].x) * u, ty = q[0].y + (q[1].y - q[0].y) * u;
+                var bx = q[3].x + (q[2].x - q[3].x) * u, by = q[3].y + (q[2].y - q[3].y) * u;
+                return { x: tx + (bx - tx) * v, y: ty + (by - ty) * v };
+            }
+            function textureOnQuad(pat, quad, alpha, tilePx) {
+                if (!pat || alpha <= 0.03) return;
+                var minx = Math.min(quad[0].x, quad[1].x, quad[2].x, quad[3].x) - 2;
+                var miny = Math.min(quad[0].y, quad[1].y, quad[2].y, quad[3].y) - 2;
+                var maxx = Math.max(quad[0].x, quad[1].x, quad[2].x, quad[3].x) + 2;
+                var maxy = Math.max(quad[0].y, quad[1].y, quad[2].y, quad[3].y) + 2;
+                ctx.save();
+                fillQuadPath(quad);
+                ctx.clip();
+                var s = Math.max(0.15, tilePx / 200);
+                var ux = (quad[1].x - quad[0].x) / 200 * s, uy = (quad[1].y - quad[0].y) / 200 * s;
+                var vx = (quad[3].x - quad[0].x) / 200 * s, vy = (quad[3].y - quad[0].y) / 200 * s;
+                try {
+                    if (pat.setTransform && typeof DOMMatrix !== 'undefined')
+                        pat.setTransform(new DOMMatrix([ux, uy, vx, vy, quad[0].x, quad[0].y]));
+                } catch (e) {}
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle = pat;
+                ctx.fillRect(minx, miny, maxx - minx, maxy - miny);
+                ctx.globalAlpha = 1;
+                ctx.restore();
+            }
+
+            function drawBuilding(screen, b) {
+                if (!screen) return;
+                var fDist = fogT(screen.dist);
+                if (fDist > 0.94) return;
+                var hw = b.w * 0.5, hd = b.d * 0.5;
+                var rot = b.rot || 0;
+                var ca = Math.cos(rot), sa = Math.sin(rot);
+                var topY = b.y + b.h;
+                var offs = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]];
+                var pts = [];
+                for (var i = 0; i < 4; i++) {
+                    var wx = b.x + offs[i][0] * ca - offs[i][1] * sa;
+                    var wz = b.z + offs[i][0] * sa + offs[i][1] * ca;
+                    var pb = worldToScreen(wx, wz, getTerrainHeight(wx, wz));
+                    var pt = worldToScreen(wx, wz, topY);
+                    if (!pb || !pt) return;
+                    pts.push({ b: pb, t: pt, wx: wx, wz: wz });
+                }
+
+                ctx.save();
+                ctx.fillStyle = 'rgba(0,0,0,' + (0.42 * (1 - fDist) + 0.06).toFixed(3) + ')';
+                ctx.beginPath();
+                ctx.ellipse(screen.x, screen.y, b.w * screen.scale * 0.6, b.w * screen.scale * 0.22, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                var bCol = fDist > 0 ? mixHex(b.color, fogHex, fDist) : b.color;
+                var roofCol = fDist > 0 ? mixHex(b.roofColor, fogHex, fDist) : b.roofColor;
+
+                var lx = -0.6, lz = -0.55;
+                var faces = [];
+                for (var f = 0; f < 4; f++) {
+                    var a = pts[f], c = pts[(f + 1) % 4];
+                    var nx = c.wz - a.wz, nz = -(c.wx - a.wx);
+                    var ccx = wrapDelta((a.wx + c.wx) * 0.5 - camX);
+                    var ccz = wrapDelta((a.wz + c.wz) * 0.5 - camZ);
+                    if (nx * ccx + nz * ccz <= 0.001) continue;
+                    var nl = Math.sqrt(nx * nx + nz * nz) || 1;
+                    var lam = (nx * lx + nz * lz) / nl;
+                    faces.push({ a: a, c: c, depth: (a.b.dist + c.b.dist) * 0.5, bright: 0.6 + 0.45 * Math.max(0, lam) });
+                }
+                faces.sort(function(p, q) { return q.depth - p.depth; });
+
+                var wallPat = b.wallTex ? getPhotoPattern(b.wallTex) : null;
+                for (var k = 0; k < faces.length; k++) {
+                    var fc = faces[k];
+                    var quad = [fc.a.t, fc.c.t, fc.c.b, fc.a.b];
+                    ctx.fillStyle = shadeColor(bCol, Math.round((fc.bright - 0.85) * 90));
+                    fillQuadPath(quad);
+                    ctx.fill();
+                    if (wallPat && fDist < 0.62) textureOnQuad(wallPat, quad, 0.46 * (1 - fDist), b.w * 2.2);
+
+                    var rows = Math.max(1, Math.min(14, b.floors));
+                    var cols = Math.max(1, Math.min(10, b.windowCols));
+                    for (var r = 0; r < rows; r++) {
+                        for (var cc = 0; cc < cols; cc++) {
+                            var u0 = 0.1 + (cc / cols) * 0.8, u1 = u0 + (0.8 / cols) * 0.52;
+                            var v0 = 0.07 + (r / rows) * 0.82, v1 = v0 + (0.82 / rows) * 0.5;
+                            if (v1 > 0.94) continue;
+                            var lit = ((r * 7 + cc * 3) % 5) === 0;
+                            if (lit && nightGlow > 0.3) {
+                                ctx.fillStyle = b.windowColor;
+                                ctx.shadowColor = b.windowColor;
+                                ctx.shadowBlur = Math.min(10, screen.scale * 6);
+                            } else {
+                                ctx.fillStyle = shadeColor(bCol, -62);
+                                ctx.shadowBlur = 0;
+                            }
+                            var wq = [quadPt(quad, u0, v0), quadPt(quad, u1, v0),
+                                      quadPt(quad, u1, v1), quadPt(quad, u0, v1)];
+                            fillQuadPath(wq);
+                            ctx.fill();
+                            ctx.shadowBlur = 0;
+                        }
+                    }
+                    if (k === 0 && rows >= 1) {
+                        var dq = [quadPt(quad, 0.42, 0.74), quadPt(quad, 0.58, 0.74),
+                                  quadPt(quad, 0.58, 0.99), quadPt(quad, 0.42, 0.99)];
+                        ctx.fillStyle = shadeColor(bCol, -70);
+                        fillQuadPath(dq);
+                        ctx.fill();
+                    }
+                }
+
+                var pitched = (b.style === 'house' || b.style === 'villa');
+                var roofQuad = [pts[0].t, pts[1].t, pts[2].t, pts[3].t];
+                if (camY > topY + 0.5) {
+                    ctx.fillStyle = shadeColor(roofCol, -4);
+                    fillQuadPath(roofQuad);
+                    ctx.fill();
+                    textureOnQuad(getPhotoPattern('roof_tile'), roofQuad, 0.4 * (1 - fDist), b.w * 1.6);
+                }
+                if (pitched) {
+                    var rise = b.h * 0.32;
+                    var rA = worldToScreen(b.x - hw * ca, b.z - hw * sa, topY + rise);
+                    var rB = worldToScreen(b.x + hw * ca, b.z + hw * sa, topY + rise);
+                    if (rA && rB) {
+                        var slopes = [
+                            [pts[0].t, pts[1].t, rB, rA],
+                            [pts[3].t, pts[2].t, rB, rA]
+                        ];
+                        for (var si = 0; si < 2; si++) {
+                            var sq = slopes[si];
+                            ctx.fillStyle = si === 0 ? mixHex(roofCol, '#ffffff', 0.16) : shadeColor(roofCol, -18);
+                            fillQuadPath(sq);
+                            ctx.fill();
+                            textureOnQuad(getPhotoPattern('roof_tile'), sq, 0.42 * (1 - fDist), b.w * 1.4);
+                        }
+                        var g1 = [pts[0].t, rA, pts[3].t];
+                        var g2 = [pts[1].t, rB, pts[2].t];
+                        ctx.fillStyle = shadeColor(bCol, -12);
+                        for (var gi = 0; gi < 2; gi++) {
+                            var gq = gi === 0 ? g1 : g2;
+                            ctx.beginPath();
+                            ctx.moveTo(gq[0].x, gq[0].y);
+                            ctx.lineTo(gq[1].x, gq[1].y);
+                            ctx.lineTo(gq[2].x, gq[2].y);
+                            ctx.closePath();
+                            ctx.fill();
+                        }
+                    }
+                } else if (fDist < 0.6) {
+                    ctx.strokeStyle = shadeColor(roofCol, 14);
+                    ctx.lineWidth = Math.max(1, screen.scale * 0.5);
+                    fillQuadPath(roofQuad);
+                    ctx.stroke();
+                }
+
+                ctx.restore();
+            }
+
+            function drawZoneRing() {
+                var zdx = wrapDelta(player.x - zone.cx), zdz = wrapDelta(player.z - zone.cz);
+                var pcDist = Math.sqrt(zdx * zdx + zdz * zdz);
+                var edgeDist = zone.radius - pcDist;
+                var outside = edgeDist < 0;
+                var d = Math.abs(edgeDist);
+                if (!outside && d > 1500) return;
+                var near = 1 - Math.min(1, d / 1500);
+                var glowA = outside ? 0.26 : 0.04 + 0.14 * near;
+                var coreA = outside ? 0.5 : 0.08 + 0.3 * near;
+
+                var segments = 64;
+                var points = [];
+                for (var i = 0; i <= segments; i++) {
+                    var a = (i / segments) * Math.PI * 2;
+                    var wx = zone.cx + Math.cos(a) * zone.radius;
+                    var wz = zone.cz + Math.sin(a) * zone.radius;
+                    points.push(worldToScreen(wx, wz));
+                }
+
+                function ringPath() {
+                    ctx.beginPath();
+                    var started = false, px = 0, py = 0;
+                    for (var j = 0; j < points.length; j++) {
+                        var p = points[j];
+                        if (!p) { started = false; continue; }
+                        if (started) {
+                            var sdx = p.x - px, sdy = p.y - py;
+                            if (sdx * sdx + sdy * sdy > (W * 1.2) * (W * 1.2)) started = false;
+                        }
+                        if (!started) { ctx.moveTo(p.x, p.y); started = true; }
+                        else ctx.lineTo(p.x, p.y);
+                        px = p.x; py = p.y;
+                    }
+                }
+
+                ctx.lineCap = 'round';
+                ctx.strokeStyle = 'rgba(255, 170, 60, ' + glowA.toFixed(3) + ')';
+                ctx.lineWidth = 8;
+                ringPath();
+                ctx.stroke();
+
+                ctx.strokeStyle = outside
+                    ? 'rgba(255, 90, 60, ' + coreA.toFixed(3) + ')'
+                    : 'rgba(255, 165, 70, ' + coreA.toFixed(3) + ')';
+                ctx.lineWidth = 2;
+                ringPath();
+                ctx.stroke();
+            }
+
+            function drawFinalTarget() {
+                var s = worldToScreen(finalShowdown.centerX, finalShowdown.centerZ);
+                if (!s) return;
+                var pulse = 1 + Math.sin(time * 4) * 0.2;
+                var r = Math.max(20, s.scale * 8) * pulse;
+
+                var beamGrad = ctx.createLinearGradient(s.x, s.y - r * 20, s.x, s.y);
+                beamGrad.addColorStop(0, 'rgba(255, 220, 0, 0)');
+                beamGrad.addColorStop(0.5, 'rgba(255, 220, 0, 0.15)');
+                beamGrad.addColorStop(1, 'rgba(255, 220, 0, 0.8)');
+                ctx.fillStyle = beamGrad;
+                ctx.fillRect(s.x - r, s.y - r * 20, r * 2, r * 20);
+
+                ctx.strokeStyle = 'rgba(255, 220, 0, 0.5)';
+                ctx.lineWidth = 20;
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+                ctx.stroke();
+
+                ctx.strokeStyle = '#ffdd00';
+                ctx.lineWidth = 5;
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+                ctx.stroke();
+
+                ctx.fillStyle = '#ffdd00';
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, r * 0.18, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            function drawDrop(screen) {
+                var sc = screen.scale;
+                if (sc < 1) return;
+                var pulse = 1 + Math.sin(time * 4) * 0.2;
+                var r = Math.max(3, sc * 0.9) * pulse;
+
+                var grad = ctx.createRadialGradient(screen.x, screen.y - r, 0, screen.x, screen.y - r, r * 4);
+                grad.addColorStop(0, 'rgba(220, 120, 255, 0.95)');
+                grad.addColorStop(0.4, 'rgba(170, 68, 255, 0.5)');
+                grad.addColorStop(1, 'rgba(170, 68, 255, 0)');
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(screen.x, screen.y - r, r * 4, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = '#dd88ff';
+                ctx.beginPath();
+                ctx.arc(screen.x, screen.y - r, r * 0.5, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            function drawTarget(screen) {
+                var sc = screen.scale;
+                if (sc < 1) return;
+                var pulse = 1 + Math.sin(time * 5) * 0.15;
+                var r = Math.max(5, sc * 1.8) * pulse;
+
+                ctx.strokeStyle = 'rgba(255, 50, 50, 0.35)';
+                ctx.lineWidth = 10;
+                ctx.beginPath();
+                ctx.arc(screen.x, screen.y, r, 0, Math.PI * 2);
+                ctx.stroke();
+
+                ctx.strokeStyle = '#ff3333';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(screen.x, screen.y, r, 0, Math.PI * 2);
+                ctx.stroke();
+
+                ctx.fillStyle = '#ff3333';
+                ctx.beginPath();
+                ctx.arc(screen.x, screen.y, r * 0.3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            function drawCar3D(screen, color, isPlayer, isRemote, config) {
+                if (!screen) return;
+                var sc = screen.scale;
+                if (sc < (gameMode === 'eliminator' ? 0.4 : 0.6)) return;
+                if (!config) config = CAR_PACKS[0];
+
+                if (isPlayer && player.customColor) {
+                    color = player.customColor;
+                }
+
+                var carFog = fogT(screen.dist);
+                if (carFog > 0) color = mixHex(color, fogHex, carFog);
+
+                var carScale = (gameMode === 'eliminator' && !isPlayer) ? 1.55 : 1.0;
+                var w = sc * config.bodyW * 0.5 * carScale;
+                var h = sc * config.bodyL * 0.5 * carScale;
+                if (w < 3) w = 3;
+                if (h < 4) h = 4;
+
+                var suspOffset = isPlayer ? player.suspension * h * 0.06 : 0;
+
+                ctx.save();
+                ctx.translate(screen.x, screen.y + suspOffset);
+
+                if (isPlayer && player.airborne) {
+                    ctx.rotate(-player.pitchAngle * 0.2);
+                }
+
+                var shadowGrad = ctx.createRadialGradient(0, h * 0.5, 0, 0, h * 0.5, w * 0.8);
+                shadowGrad.addColorStop(0, 'rgba(0,0,0,0.55)');
+                shadowGrad.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = shadowGrad;
+                ctx.beginPath();
+                ctx.ellipse(0, h * 0.5, w * 0.8, h * 0.15, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = 'rgba(0,0,0,0.8)';
+                ctx.fillRect(-w * 0.45, h * 0.22, w * 0.9, h * 0.22);
+
+                var wheelW = w * 0.16;
+                var wheelH = h * 0.26;
+                ctx.fillStyle = '#080808';
+                ctx.beginPath();
+                roundRect(ctx, -w * 0.56, h * 0.12, wheelW, wheelH, 3);
+                ctx.fill();
+                ctx.beginPath();
+                roundRect(ctx, w * 0.4, h * 0.12, wheelW, wheelH, 3);
+                ctx.fill();
+
+                ctx.fillStyle = 'rgba(220, 220, 220, 0.35)';
+                ctx.beginPath();
+                ctx.arc(-w * 0.48, h * 0.25, wheelW * 0.3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(w * 0.48, h * 0.25, wheelW * 0.3, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = shadeColor(color, -50);
+                ctx.fillRect(-w * 0.5, h * 0.15, w, h * 0.13);
+
+                var bodyGrad = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
+                bodyGrad.addColorStop(0, shadeColor(color, 55));
+                bodyGrad.addColorStop(0.15, shadeColor(color, 30));
+                bodyGrad.addColorStop(0.5, color);
+                bodyGrad.addColorStop(0.85, shadeColor(color, -30));
+                bodyGrad.addColorStop(1, shadeColor(color, -55));
+                ctx.fillStyle = bodyGrad;
+                ctx.beginPath();
+                roundRect(ctx, -w / 2, -h * 0.26, w, h * 0.65, w * 0.12);
+                ctx.fill();
+
+                if (sc > 1.4) {
+                    ctx.save();
+                    ctx.beginPath();
+                    roundRect(ctx, -w / 2, -h * 0.26, w, h * 0.65, w * 0.12);
+                    ctx.clip();
+                    if (paintOverlay('car_paint', 0.16, w * 1.7, -w / 2, -h * 0.26)) {
+                        ctx.fillRect(-w / 2, -h * 0.26, w, h * 0.65);
+                        ctx.globalAlpha = 1;
+                    }
+                    ctx.restore();
+                }
+
+                ctx.fillStyle = 'rgba(255,255,255,0.3)';
+                ctx.fillRect(-w * 0.47, -h * 0.22, w * 0.03, h * 0.55);
+                ctx.fillRect(w * 0.44, -h * 0.22, w * 0.03, h * 0.55);
+
+                var roofGrad = ctx.createLinearGradient(0, -h * 0.55, 0, -h * 0.1);
+                roofGrad.addColorStop(0, shadeColor(color, 75));
+                roofGrad.addColorStop(0.4, shadeColor(color, 40));
+                roofGrad.addColorStop(1, shadeColor(color, -15));
+                ctx.fillStyle = roofGrad;
+
+                if (config.roofStyle === 'round') {
+                    ctx.beginPath();
+                    ctx.ellipse(0, -h * 0.35, w * 0.36, h * 0.24, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (config.roofStyle === 'box') {
+                    ctx.beginPath();
+                    roundRect(ctx, -w * 0.4, -h * 0.55, w * 0.8, h * 0.42, w * 0.05);
+                    ctx.fill();
+                } else {
+                    ctx.beginPath();
+                    roundRect(ctx, -w * 0.38, -h * 0.5, w * 0.76, h * 0.38, w * 0.16);
+                    ctx.fill();
+                }
+
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+                if (config.roofStyle === 'round') {
+                    ctx.beginPath();
+                    ctx.ellipse(-w * 0.12, -h * 0.42, w * 0.14, h * 0.08, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    ctx.beginPath();
+                    roundRect(ctx, -w * 0.32, -h * 0.52, w * 0.28, h * 0.2, w * 0.07);
+                    ctx.fill();
+                }
+
+                var windowGrad = ctx.createLinearGradient(0, -h * 0.42, 0, -h * 0.15);
+                windowGrad.addColorStop(0, 'rgba(6, 14, 32, 0.99)');
+                windowGrad.addColorStop(0.35, 'rgba(18, 32, 55, 0.97)');
+                windowGrad.addColorStop(1, 'rgba(45, 60, 90, 0.93)');
+                ctx.fillStyle = windowGrad;
+                ctx.beginPath();
+                ctx.moveTo(-w * 0.33, -h * 0.44);
+                ctx.lineTo(w * 0.33, -h * 0.44);
+                ctx.lineTo(w * 0.38, -h * 0.16);
+                ctx.lineTo(-w * 0.38, -h * 0.16);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.fillStyle = 'rgba(180, 220, 255, 0.3)';
+                ctx.beginPath();
+                ctx.moveTo(-w * 0.3, -h * 0.42);
+                ctx.lineTo(-w * 0.05, -h * 0.42);
+                ctx.lineTo(-w * 0.1, -h * 0.2);
+                ctx.lineTo(-w * 0.35, -h * 0.2);
+                ctx.closePath();
+                ctx.fill();
+
+                var lightSize = Math.max(1.5, sc * 0.07);
+                if (config.tailStyle === 'led') {
+                    ctx.fillStyle = 'rgba(255, 40, 40, 0.45)';
+                    ctx.fillRect(-w * 0.48, h * -0.01, w * 0.96, lightSize * 1.5);
+                    ctx.fillStyle = '#ff2222';
+                    ctx.fillRect(-w * 0.42, h * 0.02, w * 0.84, lightSize * 0.4);
+                    for (var ld = 0; ld < 12; ld++) {
+                        var lx = -w * 0.42 + (ld / 11) * w * 0.84;
+                        ctx.fillStyle = 'rgba(255, 220, 220, 0.85)';
+                        ctx.beginPath();
+                        ctx.arc(lx, h * 0.02 + lightSize * 0.2, lightSize * 0.09, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                } else if (config.tailStyle === 'quad') {
+                    for (var q = 0; q < 4; q++) {
+                        var qx = q < 2 ? -w * 0.38 + q * w * 0.13 : w * 0.25 + (q - 2) * w * 0.13;
+                        ctx.fillStyle = 'rgba(255, 50, 50, 0.45)';
+                        ctx.beginPath();
+                        ctx.arc(qx, h * 0.02, lightSize * 2, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.fillStyle = '#ff2222';
+                        ctx.beginPath();
+                        ctx.arc(qx, h * 0.02, lightSize * 0.85, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.fillStyle = 'rgba(255, 220, 220, 0.85)';
+                        ctx.beginPath();
+                        ctx.arc(qx, h * 0.02, lightSize * 0.3, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                } else {
+                    ctx.fillStyle = 'rgba(255, 40, 40, 0.5)';
+                    ctx.beginPath();
+                    ctx.arc(-w * 0.35, h * 0.02, lightSize * 4, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(w * 0.35, h * 0.02, lightSize * 4, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#ff2222';
+                    ctx.beginPath();
+                    ctx.arc(-w * 0.35, h * 0.02, lightSize, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(w * 0.35, h * 0.02, lightSize, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                if (config.spoiler) {
+                    ctx.fillStyle = shadeColor(color, -40);
+                    ctx.fillRect(-w * 0.45, -h * 0.3, w * 0.9, h * 0.06);
+                }
+
+                if (nightGlow > 0.15) {
+                    var tg = ctx.createRadialGradient(0, h * 0.02, 0, 0, h * 0.02, w * 0.55);
+                    tg.addColorStop(0, 'rgba(255,30,30,' + (0.5 * nightGlow).toFixed(3) + ')');
+                    tg.addColorStop(1, 'rgba(255,30,30,0)');
+                    ctx.fillStyle = tg;
+                    ctx.fillRect(-w * 0.6, -h * 0.2, w * 1.2, h * 0.5);
+                }
+
+                ctx.fillStyle = '#f0f0f0';
+                ctx.fillRect(-w * 0.13, h * 0.1, w * 0.26, h * 0.06);
+                ctx.fillStyle = '#333';
+                ctx.fillRect(-w * 0.1, h * 0.12, w * 0.2, h * 0.02);
+
+                for (var e = 0; e < config.exhausts; e++) {
+                    var ex = (e - (config.exhausts - 1) / 2) * w * 0.12;
+                    ctx.fillStyle = '#222';
+                    ctx.fillRect(ex - w * 0.03, h * 0.33, w * 0.06, h * 0.05);
+                    ctx.fillStyle = '#777';
+                    ctx.fillRect(ex - w * 0.02, h * 0.33, w * 0.02, h * 0.05);
+                }
+
+                if (isPlayer) {
+                    var ms = Math.max(2, sc * 0.09);
+                    ctx.fillStyle = 'rgba(255,170,0,0.4)';
+                    ctx.beginPath();
+                    ctx.arc(0, -h * 0.62, ms * 3, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#ffaa00';
+                    ctx.beginPath();
+                    ctx.arc(0, -h * 0.62, ms, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (isRemote) {
+                    var ms2 = Math.max(1.5, sc * 0.07);
+                    ctx.fillStyle = 'rgba(100, 220, 255, 0.35)';
+                    ctx.beginPath();
+                    ctx.arc(0, -h * 0.62, ms2 * 2.5, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#66ddff';
+                    ctx.beginPath();
+                    ctx.arc(0, -h * 0.62, ms2, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                ctx.restore();
+            }
+
+            function drawCockpitOverlay() {
+                var color = player.customColor || player.color || '#aa2233';
+                if (camView === 1) {
+                    var hoodH = H * 0.15;
+                    var grd = ctx.createLinearGradient(0, H - hoodH, 0, H);
+                    grd.addColorStop(0, shadeColor(color, -15));
+                    grd.addColorStop(0.45, color);
+                    grd.addColorStop(1, shadeColor(color, -48));
+                    ctx.fillStyle = grd;
+                    ctx.beginPath();
+                    ctx.moveTo(W * 0.06, H);
+                    ctx.lineTo(W * 0.23, H - hoodH * 0.7);
+                    ctx.quadraticCurveTo(W * 0.5, H - hoodH, W * 0.77, H - hoodH * 0.7);
+                    ctx.lineTo(W * 0.94, H);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(W * 0.5, H - hoodH * 0.97);
+                    ctx.lineTo(W * 0.5, H);
+                    ctx.stroke();
+                    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+                    roundRect(ctx, W * 0.42, H - hoodH * 0.55, W * 0.16, hoodH * 0.2, 4);
+                    ctx.fill();
+                } else {
+                    var dashH = H * 0.20;
+                    var dg = ctx.createLinearGradient(0, H - dashH, 0, H);
+                    dg.addColorStop(0, '#1a1c22');
+                    dg.addColorStop(1, '#0a0b0e');
+                    ctx.fillStyle = dg;
+                    ctx.beginPath();
+                    ctx.moveTo(0, H);
+                    ctx.lineTo(0, H - dashH * 0.55);
+                    ctx.quadraticCurveTo(W * 0.5, H - dashH, W, H - dashH * 0.55);
+                    ctx.lineTo(W, H);
+                    ctx.closePath();
+                    ctx.fill();
+                    var pr = Math.min(W, H) * 0.055;
+                    for (var s = 0; s < 2; s++) {
+                        var px = W * (s ? 0.62 : 0.38), py = H - dashH * 0.42;
+                        ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2);
+                        ctx.fillStyle = '#05060a'; ctx.fill();
+                        ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 2; ctx.stroke();
+                        var val = s ? Math.abs(player.speed) / player.maxSpeed : player.engineRPM / 7500;
+                        var ang = Math.PI * 0.75 + Math.min(1, val) * Math.PI * 1.5;
+                        ctx.strokeStyle = s ? '#7fd4ff' : '#ff6a3c';
+                        ctx.lineWidth = 2.5;
+                        ctx.beginPath(); ctx.moveTo(px, py);
+                        ctx.lineTo(px + Math.cos(ang) * pr * 0.8, py + Math.sin(ang) * pr * 0.8);
+                        ctx.stroke();
+                    }
+                    ctx.strokeStyle = '#14161c';
+                    ctx.lineWidth = Math.min(W, H) * 0.035;
+                    ctx.beginPath();
+                    ctx.arc(W * 0.5, H + dashH * 0.35, Math.min(W, H) * 0.24, Math.PI * 1.15, Math.PI * 1.85);
+                    ctx.stroke();
+                    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                    var mw = W * 0.11, mh = mw * 0.3;
+                    ctx.fillStyle = '#101318';
+                    roundRect(ctx, W * 0.5 - mw * 0.5, H * 0.06, mw, mh, 5);
+                    ctx.fill();
+                    var mg = ctx.createLinearGradient(0, H * 0.06, 0, H * 0.06 + mh);
+                    mg.addColorStop(0, '#8fb8d8'); mg.addColorStop(1, '#3a5570');
+                    ctx.fillStyle = mg;
+                    roundRect(ctx, W * 0.5 - mw * 0.44, H * 0.06 + mh * 0.15, mw * 0.88, mh * 0.7, 3);
+                    ctx.fill();
+                }
+            }
+
+            function drawPlayerCar() {
+                if (camView !== 0) { drawCockpitOverlay(); return; }
+                var cx = W / 2;
+                var cy = H * 0.76;
+                var config = player.carConfig;
+                var color = player.customColor || player.color;
+                var speedRatio = Math.abs(player.speed) / player.maxSpeed;
+                var scale = 1.16 + speedRatio * 0.08;
+
+                var w = 82 * config.bodyW / 2 * scale;
+                var h = 115 * config.bodyL / 4 * scale;
+
+                var suspY = player.suspension * h * 0.06;
+                var airY = player.airborne ? (player.y - getTerrainHeight(player.x, player.z)) * 2 : 0;
+                if (airY > 40) airY = 40;
+
+                ctx.save();
+                ctx.translate(cx, cy + suspY - airY);
+
+                if (Math.abs(player.pitchAngle) > 0.05) {
+                    ctx.rotate(-player.pitchAngle * 0.3);
+                }
+                if (Math.abs(player.rollAngle) > 0.01) {
+                    ctx.rotate(-player.rollAngle * 0.5);
+                }
+                if (Math.abs(player.driftYaw) > 0.004) ctx.rotate(-player.driftYaw);
+
+                var shadowGrad = ctx.createRadialGradient(0, h * 0.42 + airY, 0, 0, h * 0.42 + airY, w * 0.85);
+                shadowGrad.addColorStop(0, 'rgba(0,0,0,0.6)');
+                shadowGrad.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = shadowGrad;
+                ctx.beginPath();
+                ctx.ellipse(0, h * 0.42 + airY, w * 0.85, h * 0.12, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                if (nightGlow > 0.2 && !player.airborne) {
+                    var beamLen = h * 3.2;
+                    var beamGrad = ctx.createLinearGradient(0, -h * 0.3, 0, -h * 0.3 - beamLen);
+                    beamGrad.addColorStop(0, 'rgba(255,244,200,' + (0.4 * nightGlow).toFixed(3) + ')');
+                    beamGrad.addColorStop(0.5, 'rgba(255,244,200,' + (0.16 * nightGlow).toFixed(3) + ')');
+                    beamGrad.addColorStop(1, 'rgba(255,244,200,0)');
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.rect(-W, HORIZON_Y - (cy + suspY - airY), W * 3, H * 2);
+                    ctx.clip();
+                    ctx.fillStyle = beamGrad;
+                    ctx.beginPath();
+                    ctx.moveTo(-w * 0.32, -h * 0.3);
+                    ctx.lineTo(w * 0.32, -h * 0.3);
+                    ctx.lineTo(w * 0.95, -h * 0.3 - beamLen);
+                    ctx.lineTo(-w * 0.95, -h * 0.3 - beamLen);
+                    ctx.closePath();
+                    ctx.fill();
+                    var lampG = ctx.createRadialGradient(0, -h * 0.3, 0, 0, -h * 0.3, w * 0.5);
+                    lampG.addColorStop(0, 'rgba(255,250,220,' + (0.75 * nightGlow).toFixed(3) + ')');
+                    lampG.addColorStop(1, 'rgba(255,250,220,0)');
+                    ctx.fillStyle = lampG;
+                    ctx.beginPath();
+                    ctx.ellipse(0, -h * 0.3, w * 0.5, h * 0.12, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+
+                ctx.fillStyle = 'rgba(0,0,0,0.85)';
+                roundRect(ctx, -w * 0.44, h * 0.2, w * 0.88, h * 0.2, w * 0.04);
+                ctx.fill();
+
+                var wheelW = w * 0.17;
+                var wheelH = h * 0.26;
+                var wheelTop = h * 0.12;
+                var hubY = wheelTop + wheelH * 0.52;
+                var rimR = wheelW * 0.34;
+                var spin = player.wheelSpin;
+
+                var bodyGrad = ctx.createLinearGradient(0, -h * 0.28, 0, h * 0.4);
+                bodyGrad.addColorStop(0, shadeColor(color, 48));
+                bodyGrad.addColorStop(0.22, shadeColor(color, 18));
+                bodyGrad.addColorStop(0.55, color);
+                bodyGrad.addColorStop(0.85, shadeColor(color, -34));
+                bodyGrad.addColorStop(1, shadeColor(color, -58));
+                ctx.fillStyle = bodyGrad;
+                ctx.beginPath();
+                roundRect(ctx, -w * 0.5, -h * 0.27, w, h * 0.66, w * 0.1);
+                ctx.fill();
+
+                ctx.save();
+                ctx.beginPath();
+                roundRect(ctx, -w * 0.5, -h * 0.27, w, h * 0.66, w * 0.1);
+                ctx.clip();
+                if (paintOverlay('car_paint', 0.17, w * 1.7, -w * 0.5, -h * 0.27)) {
+                    ctx.fillRect(-w * 0.5, -h * 0.27, w, h * 0.66);
+                    ctx.globalAlpha = 1;
+                }
+                if (paintOverlay('road_grime', 0.22, w * 1.3, -w * 0.5, h * 0.04)) {
+                    ctx.fillRect(-w * 0.5, h * 0.04, w, h * 0.35);
+                    ctx.globalAlpha = 1;
+                }
+                ctx.restore();
+
+                ctx.fillStyle = shadeColor(color, -62);
+                roundRect(ctx, -w * 0.5, h * 0.13, w, h * 0.15, w * 0.06);
+                ctx.fill();
+                ctx.save();
+                roundRect(ctx, -w * 0.46, h * 0.17, w * 0.92, h * 0.12, w * 0.04);
+                ctx.clip();
+                ctx.fillStyle = 'rgba(0,0,0,0.55)';
+                ctx.fillRect(-w * 0.46, h * 0.17, w * 0.92, h * 0.12);
+                if (paintOverlay('carbon_weave', 0.5, w * 0.55, -w * 0.46, h * 0.17)) {
+                    ctx.fillRect(-w * 0.46, h * 0.17, w * 0.92, h * 0.12);
+                    ctx.globalAlpha = 1;
+                }
+                ctx.restore();
+                ctx.fillStyle = 'rgba(0,0,0,0.55)';
+                for (var df = -2; df <= 2; df++) {
+                    ctx.fillRect(df * w * 0.085 - w * 0.012, h * 0.2, w * 0.024, h * 0.075);
+                }
+
+                ctx.fillStyle = 'rgba(255,255,255,0.22)';
+                roundRect(ctx, -w * 0.42, -h * 0.25, w * 0.84, h * 0.028, h * 0.014);
+                ctx.fill();
+
+                ctx.strokeStyle = 'rgba(0,0,0,0.32)';
+                ctx.lineWidth = Math.max(1, w * 0.012);
+                ctx.beginPath();
+                ctx.moveTo(-w * 0.3, -h * 0.24); ctx.lineTo(-w * 0.3, h * 0.1);
+                ctx.moveTo(w * 0.3, -h * 0.24); ctx.lineTo(w * 0.3, h * 0.1);
+                ctx.moveTo(-w * 0.3, -h * 0.24); ctx.lineTo(w * 0.3, -h * 0.24);
+                ctx.stroke();
+
+                ctx.fillStyle = 'rgba(255,255,255,0.16)';
+                ctx.fillRect(-w * 0.48, -h * 0.055, w * 0.96, h * 0.016);
+                ctx.fillStyle = 'rgba(0,0,0,0.28)';
+                ctx.fillRect(-w * 0.48, -h * 0.039, w * 0.96, h * 0.014);
+
+                ctx.fillStyle = 'rgba(255,255,255,0.32)';
+                ctx.fillRect(-w * 0.47, -h * 0.21, w * 0.03, h * 0.5);
+                ctx.fillRect(w * 0.44, -h * 0.21, w * 0.03, h * 0.5);
+
+                var braking = keys.brake && player.speed > 5;
+                var reversing = player.speed < -0.5;
+
+                var roofGrad = ctx.createLinearGradient(0, -h * 0.58, 0, -h * 0.12);
+                roofGrad.addColorStop(0, shadeColor(color, 70));
+                roofGrad.addColorStop(0.45, shadeColor(color, 34));
+                roofGrad.addColorStop(1, shadeColor(color, -18));
+                ctx.fillStyle = roofGrad;
+
+                if (config.roofStyle === 'round') {
+                    ctx.beginPath();
+                    ctx.ellipse(0, -h * 0.36, w * 0.37, h * 0.25, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (config.roofStyle === 'box') {
+                    ctx.beginPath();
+                    roundRect(ctx, -w * 0.41, -h * 0.57, w * 0.82, h * 0.44, w * 0.05);
+                    ctx.fill();
+                } else {
+                    ctx.beginPath();
+                    roundRect(ctx, -w * 0.39, -h * 0.52, w * 0.78, h * 0.4, w * 0.15);
+                    ctx.fill();
+                }
+
+                ctx.fillStyle = 'rgba(255,255,255,0.18)';
+                if (config.roofStyle === 'round') {
+                    ctx.beginPath();
+                    ctx.ellipse(-w * 0.1, -h * 0.46, w * 0.16, h * 0.06, -0.2, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    roundRect(ctx, -w * 0.3, -h * 0.54, w * 0.5, h * 0.05, w * 0.025);
+                    ctx.fill();
+                }
+
+                ctx.fillStyle = shadeColor(color, -26);
+                ctx.beginPath();
+                ctx.moveTo(-w * 0.39, -h * 0.42);
+                ctx.lineTo(-w * 0.31, -h * 0.5);
+                ctx.lineTo(-w * 0.3, -h * 0.17);
+                ctx.lineTo(-w * 0.38, -h * 0.17);
+                ctx.closePath();
+                ctx.fill();
+                ctx.beginPath();
+                ctx.moveTo(w * 0.39, -h * 0.42);
+                ctx.lineTo(w * 0.31, -h * 0.5);
+                ctx.lineTo(w * 0.3, -h * 0.17);
+                ctx.lineTo(w * 0.38, -h * 0.17);
+                ctx.closePath();
+                ctx.fill();
+
+                var windowGrad = ctx.createLinearGradient(0, -h * 0.46, 0, -h * 0.15);
+                windowGrad.addColorStop(0, 'rgba(8, 16, 34, 0.99)');
+                windowGrad.addColorStop(0.4, 'rgba(22, 38, 62, 0.97)');
+                windowGrad.addColorStop(1, 'rgba(52, 70, 100, 0.94)');
+                ctx.fillStyle = windowGrad;
+                ctx.beginPath();
+                ctx.moveTo(-w * 0.31, -h * 0.46);
+                ctx.lineTo(w * 0.31, -h * 0.46);
+                ctx.lineTo(w * 0.3, -h * 0.17);
+                ctx.lineTo(-w * 0.3, -h * 0.17);
+                ctx.closePath();
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+                ctx.lineWidth = 1;
+                for (var dfr = 1; dfr <= 4; dfr++) {
+                    var dy2 = -h * 0.46 + (h * 0.29) * (dfr / 5);
+                    ctx.beginPath();
+                    ctx.moveTo(-w * 0.3, dy2);
+                    ctx.lineTo(w * 0.3, dy2);
+                    ctx.stroke();
+                }
+
+                ctx.fillStyle = 'rgba(180, 220, 255, 0.26)';
+                ctx.beginPath();
+                ctx.moveTo(-w * 0.27, -h * 0.44);
+                ctx.lineTo(-w * 0.04, -h * 0.44);
+                ctx.lineTo(-w * 0.1, -h * 0.19);
+                ctx.lineTo(-w * 0.33, -h * 0.19);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.fillStyle = braking ? '#ff4444' : 'rgba(255,60,60,0.5)';
+                roundRect(ctx, -w * 0.1, -h * 0.47, w * 0.2, h * 0.03, h * 0.012);
+                ctx.fill();
+
+                var lightSize = w * 0.075;
+                if (braking) {
+                    var bg2 = ctx.createRadialGradient(0, h * 0.02, 0, 0, h * 0.02, w * 0.6);
+                    bg2.addColorStop(0, 'rgba(255,40,40,0.75)');
+                    bg2.addColorStop(1, 'rgba(255,40,40,0)');
+                    ctx.fillStyle = bg2;
+                    ctx.fillRect(-w * 0.65, -h * 0.25, w * 1.3, h * 0.6);
+                }
+                if (reversing) {
+                    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+                    ctx.beginPath();
+                    ctx.arc(-w * 0.2, h * 0.05, lightSize * 0.7, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(w * 0.2, h * 0.05, lightSize * 0.7, 0, Math.PI * 2);
+                    ctx.fill();
+                    var rgl = ctx.createRadialGradient(0, h * 0.3, 0, 0, h * 0.3, w * 0.7);
+                    rgl.addColorStop(0, 'rgba(255,255,255,0.35)');
+                    rgl.addColorStop(1, 'rgba(255,255,255,0)');
+                    ctx.fillStyle = rgl;
+                    ctx.fillRect(-w * 0.7, 0, w * 1.4, h * 0.5);
+                }
+
+                if (config.tailStyle === 'led') {
+                    ctx.fillStyle = 'rgba(10,8,10,0.9)';
+                    roundRect(ctx, -w * 0.49, h * -0.03, w * 0.98, lightSize * 1.9, lightSize * 0.5);
+                    ctx.fill();
+                    var ledGrad = ctx.createLinearGradient(0, h * -0.01, 0, h * 0.045);
+                    ledGrad.addColorStop(0, braking ? 'rgba(255,90,90,0.95)' : 'rgba(255,55,55,0.6)');
+                    ledGrad.addColorStop(1, braking ? 'rgba(220,20,20,0.95)' : 'rgba(180,15,15,0.55)');
+                    ctx.fillStyle = ledGrad;
+                    roundRect(ctx, -w * 0.45, h * -0.005, w * 0.9, lightSize * 0.85, lightSize * 0.35);
+                    ctx.fill();
+                    ctx.fillStyle = braking ? 'rgba(255,220,220,0.8)' : 'rgba(255,180,180,0.35)';
+                    for (var li = 0; li < 9; li++) {
+                        roundRect(ctx, -w * 0.42 + li * w * 0.095, h * 0.008, w * 0.06, lightSize * 0.3, 1.5);
+                        ctx.fill();
+                    }
+                    if (braking) {
+                        ctx.fillStyle = 'rgba(255,60,60,0.4)';
+                        roundRect(ctx, -w * 0.5, h * -0.05, w, lightSize * 2.3, lightSize * 0.7);
+                        ctx.fill();
+                    }
+                } else if (config.tailStyle === 'quad') {
+                    for (var q2 = 0; q2 < 4; q2++) {
+                        var qx2 = q2 < 2 ? -w * 0.38 + q2 * w * 0.13 : w * 0.25 + (q2 - 2) * w * 0.13;
+                        ctx.fillStyle = 'rgba(8,8,10,0.92)';
+                        ctx.beginPath();
+                        ctx.arc(qx2, h * 0.02, lightSize * 1.3, 0, Math.PI * 2);
+                        ctx.fill();
+                        var qg = ctx.createRadialGradient(qx2 - lightSize * 0.3, h * 0.02 - lightSize * 0.3, 0, qx2, h * 0.02, lightSize * 1.05);
+                        qg.addColorStop(0, braking ? '#ffaaaa' : '#ff7777');
+                        qg.addColorStop(0.45, braking ? '#ff3b3b' : '#e02222');
+                        qg.addColorStop(1, braking ? '#c81010' : '#8f0d0d');
+                        ctx.fillStyle = qg;
+                        ctx.beginPath();
+                        ctx.arc(qx2, h * 0.02, braking ? lightSize * 1.05 : lightSize * 0.85, 0, Math.PI * 2);
+                        ctx.fill();
+                        if (braking) {
+                            ctx.fillStyle = 'rgba(255,50,50,0.35)';
+                            ctx.beginPath();
+                            ctx.arc(qx2, h * 0.02, lightSize * 1.7, 0, Math.PI * 2);
+                            ctx.fill();
+                        }
+                    }
+                } else {
+                    for (var ts = -1; ts <= 1; ts += 2) {
+                        var tx = ts * w * 0.35;
+                        ctx.fillStyle = 'rgba(8,8,10,0.92)';
+                        roundRect(ctx, tx - lightSize * 1.5, h * 0.02 - lightSize * 1.2, lightSize * 3, lightSize * 2.4, lightSize * 0.7);
+                        ctx.fill();
+                        var tg = ctx.createRadialGradient(tx - lightSize * 0.3, h * 0.02 - lightSize * 0.3, 0, tx, h * 0.02, lightSize * 1.1);
+                        tg.addColorStop(0, braking ? '#ffaaaa' : '#ff8888');
+                        tg.addColorStop(1, braking ? '#d41414' : '#a51010');
+                        ctx.fillStyle = tg;
+                        ctx.beginPath();
+                        ctx.arc(tx, h * 0.02, braking ? lightSize * 1.15 : lightSize * 0.9, 0, Math.PI * 2);
+                        ctx.fill();
+                        if (braking) {
+                            ctx.fillStyle = 'rgba(255,50,50,0.32)';
+                            ctx.beginPath();
+                            ctx.arc(tx, h * 0.02, lightSize * 1.8, 0, Math.PI * 2);
+                            ctx.fill();
+                        }
+                    }
+                }
+
+                for (var mi = -1; mi <= 1; mi += 2) {
+                    ctx.fillStyle = shadeColor(color, -20);
+                    roundRect(ctx, mi * (w * 0.5) - (mi > 0 ? 0 : w * 0.11), -h * 0.34, w * 0.11, h * 0.06, w * 0.03);
+                    ctx.fill();
+                    ctx.fillStyle = 'rgba(150,190,230,0.75)';
+                    roundRect(ctx, mi * (w * 0.5) - (mi > 0 ? 0 : w * 0.09), -h * 0.33, w * 0.075, h * 0.035, w * 0.015);
+                    ctx.fill();
+                }
+
+                if (config.spoiler) {
+                    ctx.fillStyle = shadeColor(color, -45);
+                    roundRect(ctx, -w * 0.46, -h * 0.32, w * 0.92, h * 0.05, h * 0.02);
+                    ctx.fill();
+                    ctx.save();
+                    roundRect(ctx, -w * 0.46, -h * 0.32, w * 0.92, h * 0.05, h * 0.02);
+                    ctx.clip();
+                    if (paintOverlay('carbon_weave', 0.55, w * 0.5, -w * 0.46, -h * 0.32)) {
+                        ctx.fillRect(-w * 0.46, -h * 0.32, w * 0.92, h * 0.05);
+                        ctx.globalAlpha = 1;
+                    }
+                    ctx.restore();
+                    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+                    roundRect(ctx, -w * 0.44, -h * 0.315, w * 0.88, h * 0.015, h * 0.007);
+                    ctx.fill();
+                    ctx.fillStyle = shadeColor(color, -60);
+                    ctx.fillRect(-w * 0.34, -h * 0.27, w * 0.05, h * 0.07);
+                    ctx.fillRect(w * 0.29, -h * 0.27, w * 0.05, h * 0.07);
+                }
+
+                ctx.fillStyle = '#f0f0f0';
+                roundRect(ctx, -w * 0.13, h * 0.085, w * 0.26, h * 0.065, 2);
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(-w * 0.13, h * 0.085, w * 0.26, h * 0.065);
+                ctx.fillStyle = '#333';
+                ctx.fillRect(-w * 0.095, h * 0.105, w * 0.19, h * 0.022);
+
+                for (var e = 0; e < config.exhausts; e++) {
+                    var ex = (e - (config.exhausts - 1) / 2) * w * 0.12;
+                    ctx.fillStyle = '#1a1a1c';
+                    ctx.beginPath();
+                    ctx.ellipse(ex, h * 0.33, w * 0.038, h * 0.03, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle = '#8a8a92';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                    ctx.fillStyle = '#050506';
+                    ctx.beginPath();
+                    ctx.ellipse(ex, h * 0.33, w * 0.026, h * 0.02, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                if (keys.accel && player.speed > 10) {
+                    var flamePulse = 1 + Math.sin(time * 15) * 0.3;
+                    for (var f = 0; f < config.exhausts; f++) {
+                        var fx = (f - (config.exhausts - 1) / 2) * w * 0.12;
+                        var flGrad = ctx.createRadialGradient(fx, h * 0.36, 0, fx, h * 0.36, w * 0.07 * flamePulse);
+                        flGrad.addColorStop(0, 'rgba(255,240,160,0.95)');
+                        flGrad.addColorStop(0.4, 'rgba(255,140,30,0.8)');
+                        flGrad.addColorStop(1, 'rgba(255,60,0,0)');
+                        ctx.fillStyle = flGrad;
+                        ctx.beginPath();
+                        ctx.arc(fx, h * 0.36, w * 0.07 * flamePulse, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+
+                for (var wi = 0; wi < 2; wi++) {
+                    var wheelCX = wi === 0 ? -w * 0.47 : w * 0.47;
+                    var wx0 = wheelCX - wheelW / 2;
+                    ctx.fillStyle = '#0b0b0d';
+                    roundRect(ctx, wx0, wheelTop, wheelW, wheelH, wheelW * 0.3);
+                    ctx.fill();
+                    ctx.save();
+                    roundRect(ctx, wx0, wheelTop, wheelW, wheelH, wheelW * 0.3);
+                    ctx.clip();
+                    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+                    for (var tr = 0; tr < 5; tr++) {
+                        var ty = wheelTop + (((spin * 26) % 1 + 1) % 1 * wheelH + tr * wheelH / 5) % wheelH;
+                        ctx.fillRect(wx0 + wheelW * 0.08, ty, wheelW * 0.84, Math.max(1, wheelH * 0.035));
+                    }
+                    ctx.restore();
+                    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+                    roundRect(ctx, wx0 + wheelW * 0.08, wheelTop + wheelH * 0.05, wheelW * 0.22, wheelH * 0.9, wheelW * 0.16);
+                    ctx.fill();
+                    ctx.fillStyle = '#33343a';
+                    ctx.beginPath();
+                    ctx.arc(wheelCX, hubY, rimR, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle = 'rgba(210,212,220,0.75)';
+                    ctx.lineWidth = Math.max(1, wheelW * 0.09);
+                    for (var sp = 0; sp < 5; sp++) {
+                        var sa = spin + sp * Math.PI * 0.4;
+                        ctx.beginPath();
+                        ctx.moveTo(wheelCX + Math.cos(sa) * rimR * 0.92, hubY + Math.sin(sa) * rimR * 0.92);
+                        ctx.lineTo(wheelCX - Math.cos(sa) * rimR * 0.92, hubY - Math.sin(sa) * rimR * 0.92);
+                        ctx.stroke();
+                    }
+                    ctx.fillStyle = '#15151a';
+                    ctx.beginPath();
+                    ctx.arc(wheelCX, hubY, rimR * 0.28, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+                    roundRect(ctx, wx0 - wheelW * 0.1, wheelTop - 2, wheelW * 1.2, 3, 2);
+                    ctx.fill();
+                }
+
+                ctx.restore();
+
+                if (player.airborne) {
+                    ctx.fillStyle = 'rgba(255, 200, 0, 0.6)';
+                    ctx.font = 'bold 12px monospace';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('空中 ' + player.airborneTime.toFixed(1) + 's', cx, cy - 80);
+                }
+
+                if (player.suspension > 0.1) {
+                    ctx.fillStyle = 'rgba(255, 100, 0, ' + (player.suspension * 0.5) + ')';
+                    ctx.fillRect(cx - 30, cy + 72, 60 * player.suspension, 3);
+                }
+            }
+
+            function drawSpeedLines() {
+                var intensity = (player.speed - player.maxSpeed * 0.5) / (player.maxSpeed * 0.5);
+                var count = Math.floor(intensity * 20);
+                ctx.strokeStyle = 'rgba(255, 255, 255, ' + (intensity * 0.35) + ')';
+                ctx.lineWidth = 1.5;
+                for (var i = 0; i < count; i++) {
+                    var side = Math.random() > 0.5 ? 1 : -1;
+                    var startX = W / 2 + side * (60 + Math.random() * (W / 2 - 80));
+                    var startY = HORIZON_Y + Math.random() * (H - HORIZON_Y);
+                    var len = 40 + Math.random() * 100;
+                    ctx.beginPath();
+                    ctx.moveTo(startX, startY);
+                    ctx.lineTo(startX - side * len * 0.4, startY + len);
+                    ctx.stroke();
+                }
+            }
+
+            var MM_SIZE = 200;
+            var MM_RANGE = 2600;
+            var mmBase = null;
+            var mmExpanded = false;
+            var mmWrap = document.getElementById('minimap-wrap');
+            function setMinimapExpanded(on) {
+                if (mmExpanded === on) return;
+                mmExpanded = on;
+                mmWrap.classList.toggle('expanded', on);
+                MM_SIZE = on ? 640 : 200;
+                MM_RANGE = on ? 5200 : 2600;
+                mmCanvas.width = MM_SIZE;
+                mmCanvas.height = MM_SIZE;
+                try {
+                    mmCtx.imageSmoothingEnabled = true;
+                    mmCtx.imageSmoothingQuality = 'high';
+                } catch (e) {}
+            }
+            function minimapToggle(e) {
+                if (e) { e.preventDefault(); e.stopPropagation(); }
+                setMinimapExpanded(!mmExpanded);
+            }
+            mmWrap.addEventListener('click', minimapToggle);
+            mmWrap.addEventListener('touchstart', function(e) { e.preventDefault(); minimapToggle(e); }, { passive: false });
+
+            function buildMinimapBase() {
+                var BW = 720, BH = 720;
+                var cv = document.createElement('canvas');
+                cv.width = BW; cv.height = BH;
+                var g = cv.getContext('2d');
+                var img = g.createImageData(BW, BH);
+                var data = img.data;
+                var cols = new Array(TERRAIN_KEYS.length);
+                for (var ti = 0; ti < TERRAIN_KEYS.length; ti++) {
+                    cols[ti] = parseRGB(TERRAIN[TERRAIN_KEYS[ti]].color);
+                }
+                var GR = GRID_RES, GRm = GR - 1;
+                var span = WORLD_SIZE * 2;
+                for (var py = 0; py < BH; py++) {
+                    var wz = WORLD_SIZE - (py + 0.5) / BH * span;
+                    var fz = Math.floor((wz / span + 0.5) * GR);
+                    if (fz < 0) fz = 0; if (fz > GRm) fz = GRm;
+                    var row = fz * GR, rowN = (fz < GRm ? fz + 1 : fz) * GR;
+                    for (var px = 0; px < BW; px++) {
+                        var wx = (px + 0.5) / BW * span - WORLD_SIZE;
+                        var fx = Math.floor((wx / span + 0.5) * GR);
+                        if (fx < 0) fx = 0; if (fx > GRm) fx = GRm;
+                        var fxC = fx < GRm ? fx + 1 : fx;
+                        var col = cols[terrainGrid[row + fx]];
+                        var h = heightGrid[row + fx];
+                        var hx = heightGrid[row + fxC];
+                        var hz = heightGrid[rowN + fx];
+                        var lit = 0.75 + (h - hx + h - hz) * 0.05 + h * 0.0022;
+                        if (lit < 0.4) lit = 0.4;
+                        else if (lit > 1.5) lit = 1.5;
+                        var o = (py * BW + px) * 4;
+                        data[o] = col[0] * lit > 255 ? 255 : col[0] * lit;
+                        data[o + 1] = col[1] * lit > 255 ? 255 : col[1] * lit;
+                        data[o + 2] = col[2] * lit > 255 ? 255 : col[2] * lit;
+                        data[o + 3] = 255;
+                    }
+                }
+                g.putImageData(img, 0, 0);
+                mmBase = cv;
+            }
+
+            function drawMinimap() {
+                var ctx2 = mmCtx;
+                var ms = MM_SIZE / 200;
+                ctx2.clearRect(0, 0, MM_SIZE, MM_SIZE);
+                ctx2.fillStyle = 'rgba(8, 12, 20, 0.92)';
+                ctx2.beginPath();
+                if (mmExpanded) {
+                    var rr = 19 * ms;
+                    ctx2.moveTo(rr, 0);
+                    ctx2.lineTo(MM_SIZE - rr, 0); ctx2.quadraticCurveTo(MM_SIZE, 0, MM_SIZE, rr);
+                    ctx2.lineTo(MM_SIZE, MM_SIZE - rr); ctx2.quadraticCurveTo(MM_SIZE, MM_SIZE, MM_SIZE - rr, MM_SIZE);
+                    ctx2.lineTo(rr, MM_SIZE); ctx2.quadraticCurveTo(0, MM_SIZE, 0, MM_SIZE - rr);
+                    ctx2.lineTo(0, rr); ctx2.quadraticCurveTo(0, 0, rr, 0);
+                } else {
+                    ctx2.arc(MM_SIZE / 2, MM_SIZE / 2, MM_SIZE / 2 - 2, 0, Math.PI * 2);
+                }
+                ctx2.fill();
+                ctx2.save();
+                ctx2.beginPath();
+                if (mmExpanded) {
+                    var rr2 = 19 * ms;
+                    ctx2.moveTo(rr2, 0);
+                    ctx2.lineTo(MM_SIZE - rr2, 0); ctx2.quadraticCurveTo(MM_SIZE, 0, MM_SIZE, rr2);
+                    ctx2.lineTo(MM_SIZE, MM_SIZE - rr2); ctx2.quadraticCurveTo(MM_SIZE, MM_SIZE, MM_SIZE - rr2, MM_SIZE);
+                    ctx2.lineTo(rr2, MM_SIZE); ctx2.quadraticCurveTo(0, MM_SIZE, 0, MM_SIZE - rr2);
+                    ctx2.lineTo(0, rr2); ctx2.quadraticCurveTo(0, 0, rr2, 0);
+                } else {
+                    ctx2.arc(MM_SIZE / 2, MM_SIZE / 2, MM_SIZE / 2 - 2, 0, Math.PI * 2);
+                }
+                ctx2.clip();
+
+                var px = wrapPos(player.x);
+                var pz = wrapPos(player.z);
+                var sc = (MM_SIZE / 2 - 4) / MM_RANGE;
+                function toMap(x, z) {
+                    return { mx: MM_SIZE / 2 - wrapDelta(x - px) * sc, my: MM_SIZE / 2 - wrapDelta(z - pz) * sc };
+                }
+
+                if (mmBase) {
+                    var BW = mmBase.width, BH = mmBase.height;
+                    var sx = (px - MM_RANGE + WORLD_SIZE) / (WORLD_SIZE * 2) * BW;
+                    var sy = (WORLD_SIZE - (pz + MM_RANGE)) / (WORLD_SIZE * 2) * BH;
+                    var sw = MM_RANGE * 2 / (WORLD_SIZE * 2) * BW;
+                    var sh = MM_RANGE * 2 / (WORLD_SIZE * 2) * BH;
+                    var ox0 = Math.max(0, sx), oy0 = Math.max(0, sy);
+                    var ox1 = Math.min(BW, sx + sw), oy1 = Math.min(BH, sy + sh);
+                    if (ox1 > ox0 && oy1 > oy0) {
+                        var u0 = (ox0 - sx) / sw, u1 = (ox1 - sx) / sw;
+                        var v0 = (oy0 - sy) / sh, v1 = (oy1 - sy) / sh;
+                        var D = MM_SIZE - 8;
+                        ctx2.drawImage(mmBase, ox0, oy0, ox1 - ox0, oy1 - oy0,
+                            4 + (1 - u1) * D, 4 + v0 * D, (u1 - u0) * D, (v1 - v0) * D);
+                    }
+                } else {
+                    for (var m = 0; m < mountains.length; m++) {
+                        var mt = mountains[m];
+                        var mc = toMap(mt.x, mt.z);
+                        var grad = ctx2.createRadialGradient(mc.mx, mc.my, 0, mc.mx, mc.my, mt.radius * sc);
+                        grad.addColorStop(0, 'rgba(255, 255, 255, 0.8)');
+                        grad.addColorStop(0.3, 'rgba(170, 150, 110, 0.8)');
+                        grad.addColorStop(1, 'rgba(80, 60, 40, 0.3)');
+                        ctx2.fillStyle = grad;
+                        ctx2.beginPath();
+                        ctx2.arc(mc.mx, mc.my, mt.radius * sc, 0, Math.PI * 2);
+                        ctx2.fill();
+                    }
+                }
+
+                if (gameMode === 'eliminator') {
+                    var zdx2 = wrapDelta(player.x - zone.cx), zdz2 = wrapDelta(player.z - zone.cz);
+                    var zEdge = zone.radius - Math.sqrt(zdx2 * zdx2 + zdz2 * zdz2);
+                    if (Math.abs(zEdge) < MM_RANGE * 1.35) {
+                        var zc = toMap(zone.cx, zone.cz);
+                        ctx2.strokeStyle = 'rgba(255, 170, 0, 0.55)';
+                        ctx2.lineWidth = 2;
+                        ctx2.beginPath();
+                        ctx2.arc(zc.mx, zc.my, zone.radius * sc, 0, Math.PI * 2);
+                        ctx2.stroke();
+                    }
+                    if (zone.targetRadius < zone.radius * 0.999) {
+                        var znEdge = zone.targetRadius - Math.sqrt(zdx2 * zdx2 + zdz2 * zdz2);
+                        if (Math.abs(znEdge) < MM_RANGE * 1.6) {
+                            var nc = toMap(zone.cx, zone.cz);
+                            ctx2.strokeStyle = 'rgba(255,255,255,0.85)';
+                            ctx2.lineWidth = 1.5;
+                            ctx2.setLineDash([5, 4]);
+                            ctx2.beginPath();
+                            ctx2.arc(nc.mx, nc.my, zone.targetRadius * sc, 0, Math.PI * 2);
+                            ctx2.stroke();
+                            ctx2.setLineDash([]);
+                        }
+                    }
+                }
+
+                if (finalShowdown.active) {
+                    var fc = toMap(finalShowdown.centerX, finalShowdown.centerZ);
+                    ctx2.fillStyle = '#ffdd00';
+                    ctx2.beginPath();
+                    ctx2.arc(fc.mx, fc.my, 6 * ms, 0, Math.PI * 2);
+                    ctx2.fill();
+                }
+
+                for (var i = 0; i < drops.length; i++) {
+                    var d = drops[i];
+                    if (d.collected) continue;
+                    var m2 = toMap(d.x, d.z);
+                    ctx2.fillStyle = '#aa44ff';
+                    ctx2.beginPath();
+                    ctx2.arc(m2.mx, m2.my, 2.5 * ms, 0, Math.PI * 2);
+                    ctx2.fill();
+                }
+
+                for (var j = 0; j < opponents.length; j++) {
+                    var o = opponents[j];
+                    if (!o.alive) continue;
+                    var m3 = toMap(o.x, o.z);
+                    if (m3.mx < -5 || m3.mx > MM_SIZE + 5 || m3.my < -5 || m3.my > MM_SIZE + 5) continue;
+                    ctx2.fillStyle = o.color;
+                    ctx2.beginPath();
+                    ctx2.arc(m3.mx, m3.my, 2 * ms, 0, Math.PI * 2);
+                    ctx2.fill();
+                }
+
+                remotePlayers.forEach(function(rp) {
+                    if (!rp.alive) return;
+                    var m4 = toMap(rp.x, rp.z);
+                    if (m4.mx < -5 || m4.mx > MM_SIZE + 5 || m4.my < -5 || m4.my > MM_SIZE + 5) return;
+                    ctx2.fillStyle = '#66ddff';
+                    ctx2.beginPath();
+                    ctx2.arc(m4.mx, m4.my, 3.5 * ms, 0, Math.PI * 2);
+                    ctx2.fill();
+                });
+
+                ctx2.fillStyle = '#ffaa00';
+                ctx2.beginPath();
+                ctx2.arc(MM_SIZE / 2, MM_SIZE / 2, 4.5 * ms, 0, Math.PI * 2);
+                ctx2.fill();
+                ctx2.save();
+                ctx2.translate(MM_SIZE / 2, MM_SIZE / 2);
+                ctx2.rotate(-player.angle);
+                ctx2.fillStyle = '#ffaa00';
+                ctx2.beginPath();
+                ctx2.moveTo(0, -9 * ms);
+                ctx2.lineTo(-4.5 * ms, 4.5 * ms);
+                ctx2.lineTo(4.5 * ms, 4.5 * ms);
+                ctx2.closePath();
+                ctx2.fill();
+                ctx2.restore();
+
+                ctx2.restore();
+
+                if (!mmExpanded) {
+                    ctx2.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+                    ctx2.lineWidth = 1.5;
+                    ctx2.beginPath();
+                    ctx2.arc(MM_SIZE / 2, MM_SIZE / 2, MM_SIZE / 2 - 2, 0, Math.PI * 2);
+                    ctx2.stroke();
+                }
+            }
+
+            var lastT = performance.now() / 1000;
+            var loopErrAt = 0;
+
+            function loop() {
+                requestAnimationFrame(loop);
+                try {
+                    var now = performance.now() / 1000;
+                    var dt = Math.min(0.08, now - lastT);
+                    lastT = now;
+                    perfTick();
+
+                    if (gameActive) {
+                        if (h2h.countdownActive) {
+                            updateH2HCountdown();
+                            updateParticles(dt);
+                            updateAudio();
+                            render(dt);
+                            return;
+                        }
+                        updatePlayer(dt);
+                        if (gameMode === 'eliminator') {
+                            updateOpponents(dt);
+                            updateH2H(dt);
+                            updateZone(dt);
+                        }
+                        updateLevelGoal(dt);
+                        updateParticles(dt);
+                        netSyncState();
+                    }
+
+                    updateAudio();
+                    render(dt);
+                } catch (e) {
+                    var lt = performance.now();
+                    if (lt - loopErrAt > 2000) { loopErrAt = lt; console.error('loop error:', e); }
+                }
+            }
+
+            var three3dReady = false;
+            var threeRenderer = null, threeScene = null, threeCamera = null;
+            var T3 = {
+                sky: null, skyTex: null, skyCv: null, skyCx: null, skyTick: 0,
+                amb: null, hemi: null, dir: null,
+                terrain: null, tGeo: null, tPos: null, tCol: null,
+                zoneRing: null, zoneWall: null, zoneNext: null,
+                player: null, pshadow: null, opps: [], remotes: [], drops: [], boards: [], blds: [],
+                trunk: null, leaf: [null, null, null]
+            };
+            var _v3 = null, _dummy = null;
+            var tCentX = 1e18, tCentZ = 1e18;
+            var treeBX = 1e18, treeBZ = 1e18;
+            var T3_SIZE = 2600, T3_SEG = 84, T3_STEP = T3_SIZE / T3_SEG;
+            var LEAF_MAX = 1600;
+
+            function makeGrainTexture() {
+                var c = document.createElement('canvas'); c.width = c.height = 256;
+                var g = c.getContext('2d');
+                var img = g.createImageData(256, 256);
+                for (var i = 0; i < 256 * 256; i++) {
+                    var v = 208 + Math.random() * 47;
+                    img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255;
+                }
+                g.putImageData(img, 0, 0);
+                var t = new THREE.CanvasTexture(c);
+                t.anisotropy = 8;
+                t.wrapS = t.wrapT = THREE.RepeatWrapping;
+                t.repeat.set(T3_SEG, T3_SEG);
+                return t;
+            }
+
+            function drawSkyCanvas(colors) {
+                var c = T3.skyCv, g = T3.skyCx, w = c.width, h = c.height;
+                var grd = g.createLinearGradient(0, 0, 0, h);
+                grd.addColorStop(0, colors.skyTop);
+                grd.addColorStop(0.34, colors.skyMid);
+                grd.addColorStop(0.5, colors.skyBot);
+                grd.addColorStop(0.66, lerpColor(colors.skyBot, colors.ground1, 0.5));
+                grd.addColorStop(1, colors.ground2);
+                g.fillStyle = grd;
+                g.fillRect(0, 0, w, h);
+                var sci = getTexImg('sky_clouds');
+                if (sci) {
+                    g.save(); g.globalAlpha = 0.5;
+                    g.drawImage(sci, 0, 0, w, Math.round(h * 0.52));
+                    g.restore();
+                }
+                var aui = getTexImg('aurora_night');
+                if (aui && colors.sunIntensity < 0.5) {
+                    g.save();
+                    g.globalAlpha = Math.min(0.85, (0.5 - colors.sunIntensity) * 1.9);
+                    g.drawImage(aui, 0, 0, w, Math.round(h * 0.58));
+                    g.restore();
+                }
+                var ci = Math.floor(dayProgress * 100000);
+                for (var k = 0; k < 14; k++) {
+                    var rx = noiseHash(k * 13 + 1, ci % 97) * w;
+                    var ry = 20 + noiseHash(k * 7 + 5, ci % 89) * h * 0.34;
+                    var rw = 60 + noiseHash(k * 3 + 9, ci % 53) * 150;
+                    g.fillStyle = 'rgba(255,255,255,' + (0.10 + 0.16 * colors.sunIntensity).toFixed(3) + ')';
+                    for (var ox = -1; ox <= 1; ox++) {
+                        g.beginPath();
+                        g.ellipse(rx + ox * w, ry, rw, rw * 0.30, 0, 0, Math.PI * 2);
+                        g.fill();
+                    }
+                }
+                var sx = colors.sunX * w, sy = colors.sunY * h * 0.48;
+                var ss = 26 + colors.sunIntensity * 26;
+                for (var sox = -1; sox <= 1; sox++) {
+                    var sx2 = sx + sox * w;
+                    var glow = g.createRadialGradient(sx2, sy, 0, sx2, sy, ss * 5);
+                    glow.addColorStop(0, colors.sunColor);
+                    glow.addColorStop(0.12, 'rgba(255,205,110,' + (colors.sunIntensity * 0.7).toFixed(3) + ')');
+                    glow.addColorStop(0.4, 'rgba(255,170,90,' + (colors.sunIntensity * 0.28).toFixed(3) + ')');
+                    glow.addColorStop(1, 'rgba(255,200,110,0)');
+                    g.fillStyle = glow;
+                    g.beginPath(); g.arc(sx2, sy, ss * 5, 0, Math.PI * 2); g.fill();
+                    var disk = g.createRadialGradient(sx2, sy, 0, sx2, sy, ss * 1.5);
+                    disk.addColorStop(0, colors.sunColor);
+                    disk.addColorStop(0.55, colors.sunColor);
+                    disk.addColorStop(1, 'rgba(255,225,160,0)');
+                    g.fillStyle = disk;
+                    g.beginPath(); g.arc(sx2, sy, ss * 1.5, 0, Math.PI * 2); g.fill();
+                }
+                T3.skyTex.needsUpdate = true;
+                T3.skyCv.__softVer = (T3.skyCv.__softVer || 0) + 1;
+            }
+
+            function makeBillboardTexture(text, color) {
+                var c = document.createElement('canvas'); c.width = 256; c.height = 128;
+                var g = c.getContext('2d');
+                var bgk = ((text.length + (color.charCodeAt(1) || 0)) % 2) ? 'banner_race' : 'confetti_party';
+                var bg = getTexImg(bgk);
+                if (bg) {
+                    g.drawImage(bg, 0, 0, 256, 128);
+                    g.fillStyle = 'rgba(10,14,22,0.42)'; g.fillRect(0, 0, 256, 128);
+                } else {
+                    g.fillStyle = '#141821'; g.fillRect(0, 0, 256, 128);
+                }
+                g.strokeStyle = color; g.lineWidth = 8; g.strokeRect(5, 5, 246, 118);
+                g.fillStyle = color;
+                g.font = 'bold 52px "Segoe UI", sans-serif';
+                g.textAlign = 'center'; g.textBaseline = 'middle';
+                g.fillText(text, 128, 66);
+                return new THREE.CanvasTexture(c);
+            }
+            function refreshBillboardTextures() {
+                try {
+                    for (var i = 0; i < T3.boards.length; i++) {
+                        var m = T3.boards[i], ud = m.userData && m.userData.billboard;
+                        if (!ud || !m.material || !m.material.map) continue;
+                        m.material.map = makeBillboardTexture(ud.text, ud.color);
+                        m.material.needsUpdate = true;
+                    }
+                } catch (e) {}
+            }
+
+            var _wallTexCache = {};
+            function makeWallTexture(style, wallTex) {
+                var wkey = (style || '') + '|' + (wallTex || '') + '|p';
+                if (_wallTexCache[wkey]) return _wallTexCache[wkey];
+                var skipNorm = /glass_facade|neon_signwall|neon_graffiti/.test(wallTex || '');
+                var skipWin = /glass_facade/.test(wallTex || '');
+                var WS = 256;
+                var c = document.createElement('canvas'); c.width = WS; c.height = WS;
+                var g = c.getContext('2d');
+                g.scale(WS / 128, WS / 128);
+                var base = '#9aa0a8';
+                if (style === 'brick') base = '#a8705a';
+                else if (style === 'plaster') base = '#d8d2c4';
+                else if (style === 'concrete') base = '#a9adb3';
+                else if (style === 'stucco') base = '#cfc4a8';
+                else if (style === 'wood') base = '#b08a5c';
+                var ph = getTexImg(wallTex);
+                if (ph) {
+                    try {
+                        g.drawImage(ph, 0, 0, 128, 128);
+                        if (!skipNorm) {
+                            var id = g.getImageData(0, 0, WS, WS), d = id.data;
+                            var sum = 0;
+                            for (var pi = 0; pi < d.length; pi += 4) sum += d[pi] * 0.3 + d[pi + 1] * 0.59 + d[pi + 2] * 0.11;
+                            var avg = sum / (WS * WS) || 128, sc = 196 / avg;
+                            for (var pj = 0; pj < d.length; pj += 4) {
+                                d[pj] = Math.min(255, d[pj] * sc);
+                                d[pj + 1] = Math.min(255, d[pj + 1] * sc);
+                                d[pj + 2] = Math.min(255, d[pj + 2] * sc);
+                            }
+                            g.putImageData(id, 0, 0);
+                        }
+                    } catch (e) { g.fillStyle = base; g.fillRect(0, 0, 128, 128); }
+                } else {
+                    g.fillStyle = base; g.fillRect(0, 0, 128, 128);
+                    for (var i = 0; i < 900; i++) {
+                        g.fillStyle = 'rgba(0,0,0,' + (Math.random() * 0.10).toFixed(3) + ')';
+                        g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+                    }
+                    if (style === 'brick') {
+                        g.strokeStyle = 'rgba(0,0,0,0.22)'; g.lineWidth = 1;
+                        for (var y = 0; y < 128; y += 8) {
+                            g.beginPath(); g.moveTo(0, y); g.lineTo(128, y); g.stroke();
+                            var off = (y / 8) % 2 ? 8 : 0;
+                            for (var x = off; x < 128; x += 16) {
+                                g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 8); g.stroke();
+                            }
+                        }
+                    }
+                }
+                if (!skipWin) {
+                    var cols = 4, rows = 4;
+                    for (var r = 0; r < rows; r++) {
+                        for (var cc = 0; cc < cols; cc++) {
+                            var wx = 10 + cc * 28, wy = 8 + r * 30;
+                            g.fillStyle = 'rgba(20,28,40,0.92)';
+                            g.fillRect(wx, wy, 20, 22);
+                            g.fillStyle = 'rgba(150,190,230,0.35)';
+                            g.fillRect(wx + 2, wy + 2, 16, 8);
+                            g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 1;
+                            g.strokeRect(wx, wy, 20, 22);
+                        }
+                    }
+                }
+                var t = new THREE.CanvasTexture(c);
+                t.wrapS = t.wrapT = THREE.RepeatWrapping;
+                _wallTexCache[wkey] = t;
+                return t;
+            }
+
+            var _carTexCache = {};
+            var _flakeNormal = null;
+            function flakeNormalTex() {
+                if (_flakeNormal) return _flakeNormal;
+                var c = document.createElement('canvas'); c.width = 256; c.height = 128;
+                var g = c.getContext('2d');
+                var id = g.createImageData(256, 128);
+                for (var i = 0; i < 256 * 128; i++) {
+                    id.data[i * 4] = 128 + (Math.random() * 34 - 17);
+                    id.data[i * 4 + 1] = 128 + (Math.random() * 34 - 17);
+                    id.data[i * 4 + 2] = 245;
+                    id.data[i * 4 + 3] = 255;
+                }
+                g.putImageData(id, 0, 0);
+                _flakeNormal = new THREE.CanvasTexture(c);
+                _flakeNormal.wrapS = _flakeNormal.wrapT = THREE.RepeatWrapping;
+                _flakeNormal.repeat.set(6, 3);
+                var pImg = getTexImg('paint_normal');
+                if (pImg) { _flakeNormal.image = pImg; _flakeNormal.needsUpdate = true; }
+                return _flakeNormal;
+            }
+            function carSeed(config) {
+                var s = 0, n = String(config.name || ('C' + config.lv));
+                for (var i = 0; i < n.length; i++) s = (s * 131 + n.charCodeAt(i)) >>> 0;
+                s = (s * 131 + (config.lv || 1) * 7919) >>> 0;
+                return s;
+            }
+            var SPONSORS = ['HORIZON', 'RALLY GT', 'NITRO-X', 'APEX', 'DRIFT CO', 'VORTEX', 'TURBO 9', 'SUNSET'];
+            function makeCarBodyTextures(config, color, plateOverride, hiRes, patternOverride) {
+                var seed = carSeed(config);
+                var plateText = sanitizePlate(plateOverride) || SET.plate || ('FH·' + (config.lv || 7));
+                var key = color + '|' + (config.bodyW || 2) + '|' + (config.bodyL || 4.5) + '|' + (config.spoiler ? 's' : '') +
+ '|' + seed + '|' + plateText + '|' + (config.roofStyle || '') + '|' + (hiRes ? 'H' : 'S');
+                if (_carTexCache[key]) return _carTexCache[key];
+                var SS = hiRes ? 2 : 1;
+                var W2 = 256, H2 = 128;
+                var LW = W2 * SS, LH = H2 * SS;
+                var spk1 = SPONSORS[seed % SPONSORS.length];
+                var spk2 = SPONSORS[(seed >>> 3) % SPONSORS.length];
+                var raceNum = 1 + ((seed >>> 5) % 99);
+                var stripeStyle = (seed >>> 9) % 4;
+                function newCanvas() {
+                    var c = document.createElement('canvas'); c.width = LW; c.height = LH;
+                    var g = c.getContext('2d');
+                    g.scale(SS, SS);
+                    return { c: c, g: g };
+                }
+                function base(g) {
+                    var gr = g.createLinearGradient(0, 0, 0, H2);
+                    gr.addColorStop(0, shadeColor(color, 34));
+                    gr.addColorStop(0.42, color);
+                    gr.addColorStop(0.78, shadeColor(color, -22));
+                    gr.addColorStop(1, shadeColor(color, -42));
+                    g.fillStyle = gr; g.fillRect(0, 0, W2, H2);
+                    var ovk = patternOverride !== undefined ? patternOverride
+                        : (config.type === 'hyper' ? 'flame_paint'
+                        : (config.type === 'suv' ? 'camo_craft'
+                        : ((seed >>> 11) % 3 === 0 ? 'race_stripes' : null)));
+                    var ovi = ovk ? getTexImg(ovk) : null;
+                    if (ovi) {
+                        g.save(); g.globalAlpha = 0.36;
+                        g.drawImage(ovi, 0, 0, W2, H2);
+                        g.restore();
+                    }
+                    g.fillStyle = 'rgba(255,255,255,0.16)';
+                    g.fillRect(0, H2 * 0.30, W2, 6);
+                    for (var i = 0; i < 350; i++) {
+                        g.fillStyle = 'rgba(255,255,255,' + (Math.random() * 0.05).toFixed(3) + ')';
+                        g.fillRect(Math.random() * W2, Math.random() * H2, 1.5, 1.5);
+                    }
+                }
+                function seam(g, x) {
+                    g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 2;
+                    g.beginPath(); g.moveTo(x, 4); g.lineTo(x, H2 - 4); g.stroke();
+                    g.strokeStyle = 'rgba(255,255,255,0.22)'; g.lineWidth = 1;
+                    g.beginPath(); g.moveTo(x + 2, 4); g.lineTo(x + 2, H2 - 4); g.stroke();
+                }
+                var stP = carStyleProfile(config);
+                function bodyMat(cv, extra) {
+                    var o = {
+                        map: new THREE.CanvasTexture(cv),
+                        metalness: stP.matte ? 0.45 : 0.62,
+                        roughness: stP.matte ? 0.58 : 0.3,
+                        envMapIntensity: stP.matte ? 0.85 : 1.4,
+                        normalMap: flakeNormalTex(),
+                        normalScale: new THREE.Vector2(stP.matte ? 0.55 : 0.42, stP.matte ? 0.55 : 0.42),
+                        clearcoat: stP.matte ? 0.25 : 0.9,
+                        clearcoatRoughness: stP.matte ? 0.4 : 0.06
+                    };
+                    if (extra) for (var k in extra) o[k] = extra[k];
+                    var m = new THREE.MeshPhysicalMaterial(o);
+                    m.map.anisotropy = 8;
+                    return m;
+                }
+                var mats = [];
+                for (var side = 0; side < 2; side++) {
+                    var cc = newCanvas(); var g = cc.g;
+                    base(g);
+                    seam(g, 74); seam(g, 176);
+                    g.fillStyle = 'rgba(0,0,0,0.5)';
+                    g.fillRect(110, 54, 30, 6); g.fillRect(196, 54, 26, 6);
+                    g.fillStyle = 'rgba(15,20,28,0.85)';
+                    g.fillRect(0, 0, W2, 16);
+                    if (stripeStyle === 1) {
+                        g.fillStyle = 'rgba(255,255,255,0.5)';
+                        g.fillRect(0, 92, W2, 5); g.fillRect(0, 102, W2, 3);
+                    } else if (stripeStyle === 3) {
+                        g.save(); g.globalAlpha = 0.45; g.fillStyle = '#ffffff';
+                        for (var sx = -40; sx < W2 + 40; sx += 34) {
+                            g.beginPath(); g.moveTo(sx, H2); g.lineTo(sx + 16, H2); g.lineTo(sx + 46, 0); g.lineTo(sx + 30, 0);
+                            g.closePath(); g.fill();
+                        }
+                        g.restore();
+                    }
+                    g.save();
+                    g.translate(128, 84);
+                    g.fillStyle = 'rgba(255,255,255,0.94)';
+                    g.beginPath(); g.arc(0, 0, 26, 0, Math.PI * 2); g.fill();
+                    g.strokeStyle = 'rgba(0,0,0,0.7)'; g.lineWidth = 2.5; g.stroke();
+                    g.fillStyle = '#14161c';
+                    g.font = '900 30px "Segoe UI", sans-serif';
+                    g.textAlign = 'center'; g.textBaseline = 'middle';
+                    g.fillText(String(raceNum), 0, 2);
+                    g.restore();
+                    g.fillStyle = 'rgba(255,255,255,0.75)';
+                    g.fillRect(6, 100, 64, 12);
+                    g.fillStyle = '#14161c';
+                    g.font = '800 10px Arial'; g.textAlign = 'left'; g.textBaseline = 'middle';
+                    g.fillText(spk1, 10, 106);
+                    g.fillStyle = 'rgba(0,0,0,0.4)';
+                    g.fillRect(W2 - 74, 100, 68, 12);
+                    g.fillStyle = 'rgba(255,255,255,0.9)';
+                    g.fillText(spk2, W2 - 70, 106);
+                    g.fillStyle = 'rgba(0,0,0,0.35)';
+                    g.fillRect(0, H2 - 12, W2, 12);
+                    mats.push(bodyMat(cc.c));
+                }
+                var ctv = newCanvas(); var gt = ctv.g;
+                base(gt);
+                if (stripeStyle === 0 || stripeStyle === 3) {
+                    gt.fillStyle = 'rgba(0,0,0,0.30)';
+                    gt.fillRect(W2 / 2 - 14, 0, 28, H2);
+                    gt.fillStyle = 'rgba(255,255,255,0.55)';
+                    gt.fillRect(W2 / 2 - 4, 0, 8, H2);
+                } else if (stripeStyle === 1) {
+                    gt.fillStyle = 'rgba(255,255,255,0.45)';
+                    gt.fillRect(W2 / 2 - 20, 0, 6, H2); gt.fillRect(W2 / 2 + 14, 0, 6, H2);
+                }
+                gt.strokeStyle = 'rgba(0,0,0,0.4)'; gt.lineWidth = 2;
+                gt.strokeRect(70, 30, 116, 68);
+                gt.fillStyle = 'rgba(255,255,255,0.9)';
+                gt.font = '900 22px "Segoe UI", sans-serif'; gt.textAlign = 'center'; gt.textBaseline = 'middle';
+                gt.fillText(String(raceNum), 128, 116);
+                mats.push(bodyMat(ctv.c, { metalness: 0.66, roughness: 0.28, envMapIntensity: 1.2 }));
+                var cb = document.createElement('canvas'); cb.width = 32; cb.height = 32;
+                var gb = cb.getContext('2d');
+                gb.fillStyle = '#1a1c20'; gb.fillRect(0, 0, 32, 32);
+                gb.strokeStyle = 'rgba(40,44,52,0.9)'; gb.lineWidth = 2;
+                for (var bi = 0; bi < 32; bi += 8) { gb.beginPath(); gb.moveTo(0, bi); gb.lineTo(32, bi); gb.stroke(); }
+                mats.push(new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(cb), metalness: 0.2, roughness: 0.85 }));
+                var cfv = newCanvas(); var gf = cfv.g;
+                base(gf);
+                gf.fillStyle = '#10141a';
+                gf.fillRect(58, 62, 140, 44);
+                gf.strokeStyle = 'rgba(180,190,200,0.5)'; gf.lineWidth = 2;
+                for (var gy = 66; gy < 104; gy += 8) {
+                    gf.beginPath(); gf.moveTo(60, gy); gf.lineTo(196, gy); gf.stroke();
+                }
+                var hlW = 52 - (seed % 3) * 8;
+                for (var hs = -1; hs <= 1; hs += 2) {
+                    var hx = 128 + hs * 88 - hlW / 2;
+                    gf.fillStyle = 'rgba(18,22,30,0.95)';
+                    gf.beginPath(); gf.roundRect ? gf.roundRect(hx, 34, hlW, 26, 6) : gf.rect(hx, 34, hlW, 26); gf.fill();
+                    var lg = gf.createRadialGradient(hx + hlW / 2, 47, 2, hx + hlW / 2, 47, 24);
+                    lg.addColorStop(0, 'rgba(255,255,235,0.98)');
+                    lg.addColorStop(0.5, 'rgba(210,230,255,0.55)');
+                    lg.addColorStop(1, 'rgba(160,200,255,0)');
+                    gf.fillStyle = lg;
+                    gf.beginPath(); gf.arc(hx + hlW / 2, 47, 24, 0, Math.PI * 2); gf.fill();
+                }
+                gf.fillStyle = '#e8e6da'; gf.fillRect(96, 110, 64, 14);
+                gf.strokeStyle = '#888'; gf.lineWidth = 1; gf.strokeRect(96, 110, 64, 14);
+                gf.fillStyle = '#14161c';
+                gf.font = '800 ' + (plateText.length > 6 ? 9 : 11) + 'px Arial';
+                gf.textAlign = 'center'; gf.textBaseline = 'middle';
+                gf.fillText(plateText, 128, 117);
+                mats.push(bodyMat(cfv.c, { metalness: 0.6, roughness: 0.34, envMapIntensity: 1.1 }));
+                var crv = newCanvas(); var gr2 = crv.g;
+                base(gr2);
+                gr2.fillStyle = 'rgba(255,255,255,0.10)';
+                gr2.fillRect(20, 34, 216, 30);
+                for (var ts = -1; ts <= 1; ts += 2) {
+                    var tx = 128 + ts * 74 - 34;
+                    var tg = gr2.createLinearGradient(tx, 36, tx, 62);
+                    tg.addColorStop(0, '#ff5a4a');
+                    tg.addColorStop(0.5, '#e01f12');
+                    tg.addColorStop(1, '#7a0d07');
+                    gr2.fillStyle = tg;
+                    gr2.fillRect(tx, 36, 68, 26);
+                    gr2.fillStyle = 'rgba(255,255,255,0.35)';
+                    gr2.fillRect(tx + 4, 38, 60, 5);
+                }
+                gr2.fillStyle = 'rgba(0,0,0,0.55)';
+                gr2.fillRect(30, 96, 196, 24);
+                gr2.fillStyle = '#3a3f46';
+                var exN = config.exhausts || 2, exGap = 64 / Math.max(1, exN - 1 || 1);
+                var exX0 = 128 - (exN - 1) * exGap / 2;
+                for (var ei = 0; ei < exN; ei++) {
+                    var ex = exX0 + ei * exGap;
+                    gr2.beginPath(); gr2.arc(ex, 112, 9, 0, Math.PI * 2); gr2.fill();
+                    gr2.fillStyle = '#0a0c0f';
+                    gr2.beginPath(); gr2.arc(ex, 112, 5, 0, Math.PI * 2); gr2.fill();
+                    gr2.fillStyle = '#3a3f46';
+                }
+                gr2.fillStyle = 'rgba(255,255,255,0.85)';
+                gr2.font = '800 13px Arial'; gr2.textAlign = 'center';
+                gr2.fillText(spk2 + ' ' + String(raceNum), 128, 88);
+                gr2.fillStyle = '#e8e6da'; gr2.fillRect(96, 70, 64, 13);
+                gr2.strokeStyle = '#888'; gr2.lineWidth = 1; gr2.strokeRect(96, 70, 64, 13);
+                gr2.fillStyle = '#14161c';
+                gr2.font = '800 ' + (plateText.length > 6 ? 8 : 10) + 'px Arial';
+                gr2.textAlign = 'center';
+                gr2.fillText(plateText, 128, 77);
+                mats.push(bodyMat(crv.c, { metalness: 0.6, roughness: 0.34, envMapIntensity: 1.1 }));
+                _carTexCache[key] = mats;
+                return mats;
+            }
+
+            var _carGeo = { box: null, cyl: null };
+            function carBoxGeo() { if (!_carGeo.box) _carGeo.box = new THREE.BoxGeometry(1, 1, 1); return _carGeo.box; }
+            function carCylGeo() { if (!_carGeo.cyl) _carGeo.cyl = new THREE.CylinderGeometry(1, 1, 1, 24); return _carGeo.cyl; }
+            var _carMat = {};
+            function carMat(key, make) {
+                if (!_carMat[key]) {
+                    _carMat[key] = make();
+                    if (typeof applyModelTextures === 'function' && MODEL_TEX_READY) applyModelTextures();
+                }
+                return _carMat[key];
+            }
+
+            function mergeGeo(list) {
+                var gs = [], i;
+                for (i = 0; i < list.length; i++) gs.push(list[i].index ? list[i].toNonIndexed() : list[i]);
+                var total = 0;
+                for (i = 0; i < gs.length; i++) total += gs[i].attributes.position.count;
+                var pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), uv = new Float32Array(total * 2), off = 0;
+                for (i = 0; i < gs.length; i++) {
+                    var g = gs[i], n = g.attributes.position.count;
+                    pos.set(g.attributes.position.array, off * 3);
+                    if (g.attributes.normal) nor.set(g.attributes.normal.array, off * 3);
+                    if (g.attributes.uv) uv.set(g.attributes.uv.array, off * 2);
+                    off += n;
+                }
+                var out = new THREE.BufferGeometry();
+                out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+                out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+                out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+                return out;
+            }
+            function taperPrism(bw, bh, bl, top) {
+                var hw = bw / 2, hh = bh / 2, b0 = -bl / 2, b1 = bl / 2;
+                var tw = (top && top.w != null ? top.w : bw) / 2;
+                var t0 = top && top.z0 != null ? top.z0 : b0;
+                var t1 = top && top.z1 != null ? top.z1 : b1;
+                var v = [
+                    [-hw, -hh, b0], [hw, -hh, b0], [hw, -hh, b1], [-hw, -hh, b1],
+                    [-tw, hh, t0], [tw, hh, t0], [tw, hh, t1], [-tw, hh, t1]
+                ];
+                var quads = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [1, 2, 6, 5], [3, 0, 4, 7]];
+                var posArr = [], norArr = [];
+                for (var q = 0; q < quads.length; q++) {
+                    var f = quads[q];
+                    var a = v[f[0]], b = v[f[1]], c = v[f[2]], d = v[f[3]];
+                    var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+                    var wx = c[0] - a[0], wy = c[1] - a[1], wz = c[2] - a[2];
+                    var nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+                    var cx = (a[0] + b[0] + c[0] + d[0]) / 4, cy = (a[1] + b[1] + c[1] + d[1]) / 4, cz = (a[2] + b[2] + c[2] + d[2]) / 4;
+                    var flip = (nx * cx + ny * cy + nz * cz) < 0;
+                    if (flip) { nx = -nx; ny = -ny; nz = -nz; }
+                    var tri = flip ? [a, c, b, a, d, c] : [a, b, c, a, c, d];
+                    for (var t = 0; t < 6; t++) {
+                        posArr.push(tri[t][0], tri[t][1], tri[t][2]);
+                        norArr.push(nx, ny, nz);
+                    }
+                }
+                var geo = new THREE.BufferGeometry();
+                geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+                geo.setAttribute('normal', new THREE.Float32BufferAttribute(norArr, 3));
+                return geo;
+            }
+            function buildingWallTex(b) {
+                var t = makeWallTexture(b.style || 'modern', b.wallTex);
+                if (!t) return t;
+                if (b.wallTex && getTexImg(b.wallTex)) return t;
+                var nt = t.clone();
+                nt.needsUpdate = true;
+                nt.repeat.set(Math.max(1, Math.round((b.w || 10) / 9)), Math.max(1, Math.round((b.h || 10) / 13)));
+                return nt;
+            }
+
+            function carStyleProfile(config) {
+                var type = config.type || 'sedan';
+                var lv = config.lv || 1;
+                var isHyper = type === 'hyper';
+                var isSuv = type === 'suv';
+                var isSport = type === 'coupe' || isHyper || type === 'roadster' || type === 'convertible';
+                var nm = String(config.name || '');
+                var h = 0;
+                for (var i = 0; i < nm.length; i++) h = (h * 31 + nm.charCodeAt(i)) >>> 0;
+                var rimStyle = isHyper || (isSport && lv >= 8) ? 'race'
+                    : isSuv ? 'offroad'
+                    : isSport ? 'sport'
+                    : (lv >= 6 || h % 2 === 0) ? 'luxury' : 'sport';
+                var rimFinish = isHyper ? 'gold'
+                    : (lv >= 9 || (lv >= 12 && h % 3 === 0)) ? 'black'
+                    : isSuv ? (h % 2 ? 'black' : 'silver') : 'silver';
+                var caliper = isHyper || (isSport && lv >= 7) ? 0xcc2222
+                    : (type === 'sedan' || type === 'hatchback') ? (lv >= 6 ? 0xdd6611 : 0x55595f)
+                    : 0x2266cc;
+                var wing = !config.spoiler ? 'none'
+                    : (isHyper || (isSport && lv >= 8)) ? 'gt'
+                    : (h % 3 === 0) ? 'gt' : 'ducktail';
+                var hoodScoop = !!config.spoiler && (type === 'sedan' || type === 'hatchback') && lv >= 3;
+                var sideIntake = isHyper || (isSport && lv >= 10);
+                var roofFin = !isSuv && type !== 'convertible' && type !== 'roadster';
+                var grille = isSuv ? 'tower' : (isHyper || (isSport && lv >= 7)) ? 'mouth'
+                    : (h % 4 === 0) ? 'mouth' : 'slat';
+                var rearWide = (config.drive === 'RWD' || config.drive === 'AWD') && isSport;
+                var matte = (h % 5) === 0;
+                return { h: h, rimStyle: rimStyle, rimFinish: rimFinish, caliper: caliper, wing: wing,
+                         hoodScoop: hoodScoop, sideIntake: sideIntake, roofFin: roofFin, grille: grille,
+                         rearWide: rearWide, matte: matte };
+            }
+
+            function rimGeoFor(style) {
+                if (_carGeo['rim_' + style]) return _carGeo['rim_' + style];
+                var parts = [];
+                function addBox(len, wid, th, rotX) {
+                    var b = new THREE.BoxGeometry(len, wid, th);
+                    b.rotateX(rotX);
+                    parts.push(b);
+                }
+                function addHub(r, depth) {
+                    var hub = new THREE.CylinderGeometry(r, r, depth, 16);
+                    hub.rotateZ(Math.PI / 2);
+                    parts.push(hub);
+                }
+                function addRing(r, tube, seg) {
+                    var ring = new THREE.TorusGeometry(r, tube, 8, seg || 28);
+                    ring.rotateY(Math.PI / 2);
+                    parts.push(ring);
+                }
+                if (style === 'sport') {
+                    addHub(0.16, 0.3);
+                    for (var a = 0; a < 5; a++) {
+                        var base = a * Math.PI * 2 / 5;
+                        addBox(0.82, 0.1, 0.08, base + 0.14);
+                        addBox(0.82, 0.1, 0.08, base - 0.14);
+                    }
+                    addRing(0.44, 0.05); addRing(0.5, 0.028, 32);
+                } else if (style === 'luxury') {
+                    addHub(0.15, 0.26);
+                    for (var b2 = 0; b2 < 12; b2++) addBox(0.84, 0.055, 0.06, b2 * Math.PI / 6);
+                    addRing(0.45, 0.045); addRing(0.5, 0.03, 32);
+                } else if (style === 'race') {
+                    addHub(0.14, 0.32);
+                    for (var c2 = 0; c2 < 10; c2++) addBox(0.88, 0.07, 0.07, c2 * Math.PI / 5);
+                    addRing(0.42, 0.055); addRing(0.5, 0.034, 34);
+                } else if (style === 'offroad') {
+                    addHub(0.2, 0.4);
+                    for (var d2 = 0; d2 < 6; d2++) addBox(0.78, 0.17, 0.1, d2 * Math.PI / 3);
+                    addRing(0.43, 0.06); addRing(0.5, 0.034, 30);
+                } else {
+                    var disc = new THREE.CylinderGeometry(0.4, 0.4, 0.1, 28);
+                    disc.rotateZ(Math.PI / 2);
+                    parts.push(disc);
+                    addHub(0.15, 0.3);
+                    for (var e2 = 0; e2 < 8; e2++) addBox(0.6, 0.07, 0.12, e2 * Math.PI / 4);
+                    addRing(0.5, 0.03, 32);
+                }
+                _carGeo['rim_' + style] = mergeGeo(parts);
+                return _carGeo['rim_' + style];
+            }
+
+            function buildCarObject(config, color, plateOverride, hiRes, patternOverride) {
+                var grp = new THREE.Group();
+                var bw = config.bodyW || 2, bl = config.bodyL || 4.5, bh = config.bodyH || 0.75;
+                var type = config.type || 'sedan';
+                var roofStyle = config.roofStyle || 'box';
+                var tailStyle = config.tailStyle || 'square';
+                var isConv = (type === 'convertible' || type === 'roadster');
+                var isSuv = (type === 'suv');
+                var isSport = (type === 'coupe' || type === 'hyper');
+                var st = carStyleProfile(config);
+                var bodyMat = new THREE.MeshPhysicalMaterial({ color: color, metalness: st.matte ? 0.45 : 0.6, roughness: st.matte ? 0.58 : 0.32, envMapIntensity: st.matte ? 0.85 : 1.2, clearcoat: st.matte ? 0.25 : 0.9, clearcoatRoughness: st.matte ? 0.4 : 0.07 });
+                var body;
+                try {
+                    var texMats = makeCarBodyTextures(config, color, plateOverride, hiRes, patternOverride);
+                    body = new THREE.Mesh(carBoxGeo(), texMats);
+                } catch (e) {
+                    body = new THREE.Mesh(carBoxGeo(), bodyMat);
+                }
+                var wr = Math.max(0.3, bw * 0.19);
+                var bodyBot = wr * 0.72;
+                var bodyH3 = bh * 0.66 + 0.16;
+                var bodyTop = bodyBot + bodyH3;
+                body.scale.set(bw, bodyH3, bl);
+                body.position.y = bodyBot + bodyH3 / 2;
+                grp.add(body);
+
+                var cabW = bw * 0.88;
+                var cabH = bh * (isSuv ? 0.78 : isSport ? 0.5 : 0.62);
+                var cabL = bl * (isSport ? 0.36 : (type === 'hatchback' || isSuv) ? 0.48 : 0.44);
+                var cabZ = -bl * (isSport ? 0.12 : type === 'hatchback' ? 0.08 : 0.04);
+                var topW = cabW * (roofStyle === 'box' ? 0.9 : roofStyle === 'smooth' ? 0.8 : 0.74);
+                var frontInset = cabL * (roofStyle === 'box' ? 0.2 : 0.3);
+                var rearInset = cabL * (type === 'hatchback' ? 0.34 : isSuv ? 0.26 : 0.22);
+                var topLen = cabL - frontInset - rearInset;
+                var topZc = (rearInset - frontInset) / 2;
+                var glassMat = carMat('glass2', function() {
+                    return new THREE.MeshStandardMaterial({ color: 0x0d151f, metalness: 0.9, roughness: 0.07, envMapIntensity: 1.9 });
+                });
+                var cabMat = glassMat;
+                if (!isConv) {
+                    var cab = new THREE.Mesh(taperPrism(cabW, cabH, cabL,
+                        { w: topW, z0: -cabL / 2 + rearInset, z1: cabL / 2 - frontInset }), cabMat);
+                    cab.position.set(0, bodyTop + cabH / 2, cabZ);
+                    grp.add(cab);
+                    var roofMat = carMat('roofp', function() {
+                        return new THREE.MeshPhysicalMaterial({ color: color, metalness: 0.62, roughness: 0.3, envMapIntensity: 1.2, clearcoat: 0.85, clearcoatRoughness: 0.08 });
+                    });
+                    if (roofStyle === 'round' || roofStyle === 'smooth') {
+                        var rY = topW * (roofStyle === 'round' ? 0.17 : 0.11);
+                        var dome = new THREE.Mesh(carCylGeo(), roofMat);
+                        dome.rotation.x = Math.PI / 2;
+                        dome.scale.set(topW * 0.5, topLen, rY);
+                        dome.position.set(0, bodyTop + cabH - rY * 0.45, cabZ + topZc);
+                        grp.add(dome);
+                    } else {
+                        var rfp = new THREE.Mesh(carBoxGeo(), roofMat);
+                        rfp.scale.set(topW, 0.07, topLen);
+                        rfp.position.set(0, bodyTop + cabH + 0.03, cabZ + topZc);
+                        grp.add(rfp);
+                    }
+                    if (type === 'sedan') {
+                        var deckZ0 = cabZ - cabL / 2, deckZ1 = -bl * 0.5 + 0.1;
+                        if (deckZ0 - deckZ1 > 0.3) {
+                            var deck = new THREE.Mesh(carBoxGeo(), roofMat);
+                            deck.scale.set(bw * 0.97, 0.09, deckZ0 - deckZ1);
+                            deck.position.set(0, bodyTop + 0.045, (deckZ0 + deckZ1) / 2);
+                            grp.add(deck);
+                        }
+                    }
+                } else {
+                    var innerMat = carMat('inner', function() {
+                        return new THREE.MeshStandardMaterial({ color: 0x1a1c22, metalness: 0.1, roughness: 0.85 });
+                    });
+                    var tub = new THREE.Mesh(carBoxGeo(), innerMat);
+                    tub.scale.set(cabW * 0.96, 0.06, cabL);
+                    tub.position.set(0, bodyTop + 0.03, cabZ);
+                    grp.add(tub);
+                    for (var si = -1; si <= 1; si += 2) {
+                        var seat = new THREE.Mesh(carBoxGeo(), innerMat);
+                        seat.scale.set(bw * 0.17, bh * 0.4, bl * 0.055);
+                        seat.rotation.x = 0.16;
+                        seat.position.set(si * bw * 0.21, bodyTop + bh * 0.25, cabZ - cabL * 0.2);
+                        grp.add(seat);
+                    }
+                    var wsc = new THREE.Mesh(carBoxGeo(), glassMat);
+                    wsc.scale.set(cabW * 0.94, bh * 0.44, 0.05);
+                    wsc.rotation.x = -0.5;
+                    wsc.position.set(0, bodyTop + bh * 0.3, cabZ + cabL * 0.44);
+                    grp.add(wsc);
+                }
+
+                var tireMat = carMat('tire2', function() {
+                    return new THREE.MeshStandardMaterial({ color: 0x0e0e11, metalness: 0.0, roughness: 0.92 });
+                });
+                var RIM_FINISH = {
+                    silver: { color: 0xc4cad2, roughness: 0.22 },
+                    black: { color: 0x2a2d33, roughness: 0.3 },
+                    gold:  { color: 0xd8b04a, roughness: 0.24 }
+                };
+                var rimMat = carMat('rim_' + st.rimFinish, function() {
+                    var f = RIM_FINISH[st.rimFinish] || RIM_FINISH.silver;
+                    return new THREE.MeshStandardMaterial({ color: f.color, metalness: 0.94, roughness: f.roughness, envMapIntensity: 1.6 });
+                });
+                var calMat = carMat('cal_' + st.caliper, function() {
+                    return new THREE.MeshStandardMaterial({ color: st.caliper, metalness: 0.35, roughness: 0.45 });
+                });
+                var discMat = carMat('bdisc', function() {
+                    return new THREE.MeshStandardMaterial({ color: 0x5a5f66, metalness: 0.7, roughness: 0.55 });
+                });
+                var spokeGeo = rimGeoFor(st.rimStyle);
+                var wx = bw * 0.5, wz = bl * 0.31;
+                for (var i = 0; i < 4; i++) {
+                    var wpx = i < 2 ? wx : -wx, wpz = i % 2 ? wz : -wz;
+                    var isRear = wpz < 0;
+                    var tire = new THREE.Mesh(carCylGeo(), tireMat);
+                    tire.rotation.z = Math.PI / 2;
+                    tire.scale.set(wr, wr * 0.74 * (isRear && st.rearWide ? 1.18 : 1), wr);
+                    tire.position.set(wpx, wr, wpz);
+                    grp.add(tire);
+                    var rim = new THREE.Mesh(spokeGeo, rimMat);
+                    rim.scale.set(wr * 1.3, wr * 1.3, wr * 1.3);
+                    rim.position.set(wpx + (i < 2 ? 1 : -1) * wr * 0.06, wr, wpz);
+                    grp.add(rim);
+                    var bdisc = new THREE.Mesh(carCylGeo(), discMat);
+                    bdisc.rotation.z = Math.PI / 2;
+                    bdisc.scale.set(wr * 0.1, wr * 0.62, wr * 0.62);
+                    bdisc.position.set(wpx + (i < 2 ? 1 : -1) * -wr * 0.1, wr, wpz);
+                    grp.add(bdisc);
+                    var cal = new THREE.Mesh(carBoxGeo(), calMat);
+                    cal.scale.set(wr * 0.16, wr * 0.34, wr * 0.2);
+                    cal.position.set(wpx + (i < 2 ? 1 : -1) * -wr * 0.12, wr + wr * 0.3, wpz - wr * 0.42);
+                    grp.add(cal);
+                    var arch = new THREE.Mesh(carBoxGeo(), carMat('arch', function() {
+                        return new THREE.MeshStandardMaterial({ color: 0x14161a, metalness: 0.2, roughness: 0.8 });
+                    }));
+                    arch.scale.set(bw * 0.06, wr * 0.5, wr * 2.3);
+                    arch.position.set((i < 2 ? 1 : -1) * (wx + bw * 0.01), wr * 1.9, tire.position.z);
+                    grp.add(arch);
+                }
+                var bumpMat = carMat('bump2', function() {
+                    return new THREE.MeshStandardMaterial({ color: 0x17191d, metalness: 0.25, roughness: 0.7 });
+                });
+                var fb = new THREE.Mesh(carBoxGeo(), bumpMat);
+                fb.scale.set(bw * 1.02, bh * 0.3, bl * 0.07);
+                fb.position.set(0, bodyBot + bh * 0.14, bl * 0.5);
+                grp.add(fb);
+                var lip = new THREE.Mesh(carBoxGeo(), bumpMat);
+                lip.scale.set(bw * 1.06, 0.07, bl * 0.05);
+                lip.position.set(0, bodyBot - 0.02, bl * 0.53);
+                grp.add(lip);
+                var rb = new THREE.Mesh(carBoxGeo(), bumpMat);
+                rb.scale.set(bw * 1.02, bh * 0.3, bl * 0.07);
+                rb.position.set(0, bodyBot + bh * 0.14, -bl * 0.5);
+                grp.add(rb);
+                var diff = new THREE.Mesh(carBoxGeo(), bumpMat);
+                diff.scale.set(bw * 0.9, 0.08, bl * 0.1);
+                diff.position.set(0, bodyBot - 0.01, -bl * 0.48);
+                grp.add(diff);
+                for (var fn = -1; fn <= 1; fn++) {
+                    var fin = new THREE.Mesh(carBoxGeo(), bumpMat);
+                    fin.scale.set(0.05, 0.14, bl * 0.09);
+                    fin.position.set(fn * bw * 0.22, bodyBot + 0.05, -bl * 0.48);
+                    grp.add(fin);
+                }
+                for (var sk = -1; sk <= 1; sk += 2) {
+                    var skirt = new THREE.Mesh(carBoxGeo(), bumpMat);
+                    skirt.scale.set(bw * 0.05, bh * 0.18, bl * 0.5);
+                    skirt.position.set(sk * bw * 0.5, bodyBot + bh * 0.09, 0);
+                    grp.add(skirt);
+                }
+                var mirMat = carMat('mirror2', function() {
+                    return new THREE.MeshStandardMaterial({ color: 0x1a1d22, metalness: 0.3, roughness: 0.6 });
+                });
+                for (var mi = -1; mi <= 1; mi += 2) {
+                    var arm = new THREE.Mesh(carBoxGeo(), mirMat);
+                    arm.scale.set(bw * 0.07, 0.05, 0.1);
+                    arm.position.set(mi * bw * 0.52, bodyTop + cabH * 0.28, cabZ + cabL * 0.42);
+                    grp.add(arm);
+                    var mir = new THREE.Mesh(carBoxGeo(), mirMat);
+                    mir.scale.set(bw * 0.11, bh * 0.13, bl * 0.05);
+                    mir.position.set(mi * bw * 0.58, bodyTop + cabH * 0.3, cabZ + cabL * 0.4);
+                    grp.add(mir);
+                }
+                var headMat = carMat('head2', function() {
+                    return new THREE.MeshBasicMaterial({ color: 0xfff4d0 });
+                });
+                var headDark = carMat('headd', function() {
+                    return new THREE.MeshStandardMaterial({ color: 0x10141a, metalness: 0.6, roughness: 0.3 });
+                });
+                for (var hi = -1; hi <= 1; hi += 2) {
+                    var hsg = new THREE.Mesh(carBoxGeo(), headDark);
+                    hsg.scale.set(bw * 0.26, bh * 0.17, 0.07);
+                    hsg.position.set(hi * bw * 0.32, bodyTop - bh * 0.1, bl * 0.5 + 0.02);
+                    grp.add(hsg);
+                    var hl = new THREE.Mesh(carBoxGeo(), headMat);
+                    hl.scale.set(bw * 0.2, bh * 0.08, 0.06);
+                    hl.position.set(hi * bw * 0.32, bodyTop - bh * 0.1, bl * 0.5 + 0.045);
+                    grp.add(hl);
+                }
+                var exhMat = carMat('exh2', function() {
+                    return new THREE.MeshStandardMaterial({ color: 0x9aa0a8, metalness: 1.0, roughness: 0.22, envMapIntensity: 1.4 });
+                });
+                var exhN = config.exhausts || 1;
+                var exhPos = exhN === 1 ? [0] : exhN === 4 ? [-0.36, -0.2, 0.2, 0.36] : [-0.26, 0.26];
+                for (var ei = 0; ei < exhPos.length; ei++) {
+                    var ex = new THREE.Mesh(carCylGeo(), exhMat);
+                    ex.rotation.x = Math.PI / 2;
+                    ex.scale.set(bh * 0.1, bl * 0.03, bh * 0.1);
+                    ex.position.set(exhPos[ei] * bw, bodyBot + bh * 0.1, -bl * 0.53);
+                    grp.add(ex);
+                }
+                if (st.wing !== 'none') {
+                    var spMat = carMat('spoilm', function() {
+                        return new THREE.MeshStandardMaterial({ color: 0x14161a, metalness: 0.35, roughness: 0.55 });
+                    });
+                    if (st.wing === 'ducktail') {
+                        var duck = new THREE.Mesh(carBoxGeo(), spMat);
+                        duck.scale.set(bw * 0.92, bh * 0.09, bl * 0.1);
+                        duck.rotation.x = -0.22;
+                        duck.position.set(0, bodyTop + bh * 0.1, -bl * 0.46);
+                        grp.add(duck);
+                    } else {
+                        for (var sw = -1; sw <= 1; sw += 2) {
+                            var strut = new THREE.Mesh(carBoxGeo(), spMat);
+                            strut.scale.set(0.07, bh * 0.5, bl * 0.05);
+                            strut.position.set(sw * bw * 0.36, bodyTop + bh * 0.38, -bl * 0.42);
+                            grp.add(strut);
+                            var ep = new THREE.Mesh(carBoxGeo(), spMat);
+                            ep.scale.set(0.05, bh * 0.24, bl * 0.16);
+                            ep.position.set(sw * bw * 0.5, bodyTop + bh * 0.56, -bl * 0.44);
+                            grp.add(ep);
+                        }
+                        var sp = new THREE.Mesh(carBoxGeo(), spMat);
+                        sp.scale.set(bw * 1.04, 0.07, bl * 0.13);
+                        sp.rotation.x = -0.14;
+                        sp.position.set(0, bodyTop + bh * 0.56, -bl * 0.43);
+                        grp.add(sp);
+                    }
+                }
+                var lampMat = carMat('lamp', function() {
+                    return new THREE.MeshBasicMaterial({ color: 0xff2a1a });
+                });
+                var lampY = bodyTop - bh * 0.06;
+                if (tailStyle === 'led') {
+                    var bar = new THREE.Mesh(carBoxGeo(), lampMat);
+                    bar.scale.set(bw * 0.86, bh * 0.1, 0.09);
+                    bar.position.set(0, lampY, -bl * 0.5 - 0.02);
+                    grp.add(bar);
+                } else if (tailStyle === 'quad') {
+                    for (var q = -1; q <= 1; q += 2) for (var q2 = -1; q2 <= 1; q2 += 2) {
+                        var ql = new THREE.Mesh(carCylGeo(), lampMat);
+                        ql.rotation.x = Math.PI / 2;
+                        ql.scale.set(bh * 0.1, 0.05, bh * 0.1);
+                        ql.position.set(q * bw * 0.2 + q2 * bw * 0.14, lampY, -bl * 0.5 - 0.02);
+                        grp.add(ql);
+                    }
+                } else if (tailStyle === 'y-shape') {
+                    var yc = new THREE.Mesh(carBoxGeo(), lampMat);
+                    yc.scale.set(bw * 0.5, bh * 0.09, 0.09);
+                    yc.position.set(0, lampY, -bl * 0.5 - 0.02);
+                    grp.add(yc);
+                    for (var ys = -1; ys <= 1; ys += 2) {
+                        var ya = new THREE.Mesh(carBoxGeo(), lampMat);
+                        ya.scale.set(bw * 0.3, bh * 0.09, 0.09);
+                        ya.rotation.z = ys * 0.55;
+                        ya.position.set(ys * bw * 0.33, lampY + bh * 0.12, -bl * 0.5 - 0.02);
+                        grp.add(ya);
+                    }
+                } else if (tailStyle === 'split') {
+                    for (var ss = -1; ss <= 1; ss += 2) for (var sv = -1; sv <= 1; sv += 2) {
+                        var sl = new THREE.Mesh(carBoxGeo(), lampMat);
+                        sl.scale.set(bw * 0.24, bh * 0.1, 0.09);
+                        sl.position.set(ss * bw * 0.31, lampY + sv * bh * 0.13, -bl * 0.5 - 0.02);
+                        grp.add(sl);
+                    }
+                } else {
+                    for (var s = -1; s <= 1; s += 2) {
+                        var lamp = new THREE.Mesh(carBoxGeo(), lampMat);
+                        lamp.scale.set(bw * 0.28, bh * 0.18, 0.1);
+                        lamp.position.set(s * bw * 0.3, lampY, -bl * 0.5 - 0.02);
+                        grp.add(lamp);
+                    }
+                }
+                if (isSuv) {
+                    var railMat = carMat('rail', function() {
+                        return new THREE.MeshStandardMaterial({ color: 0x8a9098, metalness: 0.9, roughness: 0.3 });
+                    });
+                    for (var rl = -1; rl <= 1; rl += 2) {
+                        var rail = new THREE.Mesh(carBoxGeo(), railMat);
+                        rail.scale.set(0.08, 0.07, cabL * 0.86);
+                        rail.position.set(rl * topW * 0.4, bodyTop + cabH + 0.1, cabZ + topZc);
+                        grp.add(rail);
+                    }
+                }
+                var featMat = carMat('feat', function() {
+                    return new THREE.MeshStandardMaterial({ color: 0x14161a, metalness: 0.4, roughness: 0.55 });
+                });
+                if (st.hoodScoop) {
+                    var scoop = new THREE.Mesh(carBoxGeo(), featMat);
+                    scoop.scale.set(bw * 0.3, bh * 0.14, bl * 0.14);
+                    scoop.rotation.x = -0.1;
+                    scoop.position.set(0, bodyTop + bh * 0.06, bl * 0.3);
+                    grp.add(scoop);
+                    var scoopMouth = new THREE.Mesh(carBoxGeo(), featMat);
+                    scoopMouth.scale.set(bw * 0.24, bh * 0.1, 0.05);
+                    scoopMouth.position.set(0, bodyTop + bh * 0.07, bl * 0.37);
+                    grp.add(scoopMouth);
+                }
+                if (st.sideIntake) {
+                    for (var si2 = -1; si2 <= 1; si2 += 2) {
+                        var intake = new THREE.Mesh(carBoxGeo(), featMat);
+                        intake.scale.set(bw * 0.05, bh * 0.3, bl * 0.14);
+                        intake.position.set(si2 * bw * 0.5, bodyTop - bh * 0.12, -bl * 0.16);
+                        grp.add(intake);
+                    }
+                }
+                if (st.roofFin && !isConv) {
+                    var fin = new THREE.Mesh(carBoxGeo(), featMat);
+                    fin.scale.set(0.06, bh * 0.12, bl * 0.07);
+                    fin.rotation.x = 0.5;
+                    fin.position.set(0, bodyTop + cabH + (roofStyle === 'box' ? 0.09 : 0.05), cabZ + topZc + topLen * 0.42);
+                    grp.add(fin);
+                }
+                var chromeMat = carMat('chrome', function() {
+                    return new THREE.MeshStandardMaterial({ color: 0xb8bec6, metalness: 0.95, roughness: 0.2, envMapIntensity: 1.5 });
+                });
+                if (st.grille === 'slat') {
+                    for (var gs = 0; gs < 3; gs++) {
+                        var slat = new THREE.Mesh(carBoxGeo(), chromeMat);
+                        slat.scale.set(bw * 0.44, bh * 0.045, 0.05);
+                        slat.position.set(0, bodyBot + bh * (0.34 + gs * 0.1), bl * 0.53);
+                        grp.add(slat);
+                    }
+                } else if (st.grille === 'mouth') {
+                    var mouth = new THREE.Mesh(carBoxGeo(), featMat);
+                    mouth.scale.set(bw * 0.6, bh * 0.24, 0.06);
+                    mouth.position.set(0, bodyBot + bh * 0.3, bl * 0.53);
+                    grp.add(mouth);
+                    var mouthBar = new THREE.Mesh(carBoxGeo(), chromeMat);
+                    mouthBar.scale.set(bw * 0.56, bh * 0.03, 0.05);
+                    mouthBar.position.set(0, bodyBot + bh * 0.42, bl * 0.538);
+                    grp.add(mouthBar);
+                } else {
+                    for (var vt = -2; vt <= 2; vt++) {
+                        var vs = new THREE.Mesh(carBoxGeo(), chromeMat);
+                        vs.scale.set(bw * 0.03, bh * 0.3, 0.05);
+                        vs.position.set(vt * bw * 0.1, bodyBot + bh * 0.42, bl * 0.53);
+                        grp.add(vs);
+                    }
+                }
+                if (type === 'hyper') {
+                    for (var cw = -1; cw <= 1; cw += 2) {
+                        var winglet = new THREE.Mesh(carBoxGeo(), featMat);
+                        winglet.scale.set(bw * 0.14, 0.05, bl * 0.07);
+                        winglet.rotation.z = cw * 0.3;
+                        winglet.position.set(cw * bw * 0.5, bodyBot + 0.02, bl * 0.49);
+                        grp.add(winglet);
+                    }
+                }
+                grp.traverse(function(n) { if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; } });
+                return grp;
+            }
+
+            function showWebGLRequired(errMsg) {
+                if (document.getElementById('gl-required')) return;
+                var d = document.createElement('div');
+                d.id = 'gl-required';
+                d.style.cssText = 'position:fixed;inset:0;z-index:2000;display:flex;flex-direction:column;align-items:center;justify-content:center;' +
+                    'background:radial-gradient(ellipse at 50% 30%, rgba(46,24,66,0.97), rgba(6,8,14,0.985));' +
+                    'color:#fff;text-align:center;padding:24px;font-family:"Segoe UI",Arial,sans-serif;';
+                d.innerHTML =
+                    '<div style="font-size:clamp(1.4rem,5vw,2.4rem);font-weight:900;letter-spacing:6px;background:linear-gradient(135deg,#ffd97a,#ff7a3c);' +
+                    '-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:18px;">需要 WebGL 才能运行</div>' +
+                    '<div style="max-width:560px;font-size:0.95rem;line-height:1.9;color:rgba(255,255,255,0.82);">' +
+                    '本游戏为全 3D 渲染（three.js 已完整内嵌，无需联网），需要浏览器启用 WebGL 硬件加速。<br>' +
+                    '请使用最新版 Chrome / Edge / Safari / Firefox，并在系统或浏览器设置中开启硬件加速（GPU）。<br>' +
+                    '笔记本用户请确认显卡驱动已安装、未被禁用。</div>' +
+                    (errMsg ? '<div style="margin-top:16px;font-size:0.8rem;color:#ff9a8a;max-width:560px;word-break:break-all;">' +
+                        String(errMsg).replace(/[<>&]/g, '').slice(0, 300) + '</div>' : '');
+                document.body.appendChild(d);
+            }
+
+
+            function createSoftRenderer(canvas) {
+                var ctx = canvas.getContext('2d', { alpha: false });
+                var pr = 1, rw = 2, rh = 2;
+                var img = null, px = null, zb = null;
+                var R = {
+                    domElement: canvas,
+                    shadowMap: { enabled: false, type: 0 },
+                    outputEncoding: 0, toneMapping: 0, toneMappingExposure: 1,
+                    info: { render: { calls: 0, triangles: 0, points: 0, lines: 0 } },
+                    setPixelRatio: function (v) { pr = v; resize(curW, curH); },
+                    setSize: function (w, h) { resize(w, h); },
+                    setRenderTarget: function () {},
+                    getContext: function () { return null; },
+                    dispose: function () {},
+                    render: render
+                };
+                var curW = 960, curH = 540;
+
+                function resize(cssW, cssH) {
+                    curW = cssW || 960; curH = cssH || 540;
+                    var scale = 0.55 * pr + 0.30;
+                    if (typeof IS_MOBILE !== 'undefined' && IS_MOBILE) scale = Math.min(scale, 0.85);
+                    var w = Math.round(curW * scale);
+                    if (w < 340) w = 340; else if (w > 1920) w = 1920;
+                    var h = Math.round(w * curH / Math.max(1, curW));
+                    if (h < 190) h = 190;
+                    if (w === rw && h === rh) return;
+                    rw = w; rh = h;
+                    canvas.width = w; canvas.height = h;
+                    img = ctx.createImageData(w, h);
+                    px = new Uint32Array(img.data.buffer);
+                    zb = new Float32Array(w * h);
+                }
+
+                var texCache = new Map();
+                var mipQ = [];
+                var scratchCv = document.createElement('canvas');
+                var scratchCx = scratchCv.getContext('2d', { willReadFrequently: true });
+                function texPixels(tex) {
+                    var im = tex && tex.image;
+                    if (!im) return null;
+                    var w = im.naturalWidth || im.width, h = im.naturalHeight || im.height;
+                    if (!w || !h) return null;
+                    var ver = im.__softVer || 0;
+                    var e = texCache.get(im);
+                    if (e && e.ver === ver) return e;
+                    var u32;
+                    if (typeof im.getContext === 'function') {
+                        u32 = new Uint32Array(im.getContext('2d').getImageData(0, 0, w, h).data.buffer);
+                    } else if (im.data && im.data.length === w * h * 4) {
+                        u32 = new Uint32Array(im.data.buffer);
+                    } else {
+                        if (!im.complete) return null;
+                        if (scratchCv.width !== w || scratchCv.height !== h) { scratchCv.width = w; scratchCv.height = h; }
+                        scratchCx.clearRect(0, 0, w, h);
+                        scratchCx.drawImage(im, 0, 0);
+                        u32 = new Uint32Array(scratchCx.getImageData(0, 0, w, h).data.buffer);
+                    }
+                    e = { u32: u32, w: w, h: h, ver: ver, mips: [{ u32: u32, w: w, h: h }] };
+                    texCache.set(im, e);
+                    var pre = 0;
+                    while (pre < 3 && (e.mips[pre].w > 1 || e.mips[pre].h > 1)) { mipNext(e); pre++; }
+                    if (e.mips[e.mips.length - 1].w > 1 || e.mips[e.mips.length - 1].h > 1) mipQ.push(e);
+                    return e;
+                }
+
+                function mipNext(e) {
+                    var s = e.mips[e.mips.length - 1];
+                    var w = s.w > 1 ? s.w >> 1 : 1, h = s.h > 1 ? s.h >> 1 : 1;
+                    var srcA = s.u32, dst = new Uint32Array(w * h);
+                    for (var y = 0; y < h; y++) {
+                        var y0 = y * 2, y1 = y0 + 1 < s.h ? y0 + 1 : s.h - 1;
+                        var row0 = y0 * s.w, row1 = y1 * s.w, rowD = y * w;
+                        for (var x = 0; x < w; x++) {
+                            var x0 = x * 2, x1 = x0 + 1 < s.w ? x0 + 1 : s.w - 1;
+                            var a = srcA[row0 + x0], b = srcA[row0 + x1], c = srcA[row1 + x0], d = srcA[row1 + x1];
+                            var rr = ((a & 255) + (b & 255) + (c & 255) + (d & 255)) >> 2;
+                            var gg = (((a >> 8) & 255) + ((b >> 8) & 255) + ((c >> 8) & 255) + ((d >> 8) & 255)) >> 2;
+                            var bb = (((a >> 16) & 255) + ((b >> 16) & 255) + ((c >> 16) & 255) + ((d >> 16) & 255)) >> 2;
+                            var aa = ((a >>> 24) + (b >>> 24) + (c >>> 24) + (d >>> 24)) >> 2;
+                            dst[rowD + x] = (aa << 24) | (bb << 16) | (gg << 8) | rr;
+                        }
+                    }
+                    e.mips.push({ u32: dst, w: w, h: h });
+                }
+                function mipPump() {
+                    if (!mipQ.length) return;
+                    var t0 = performance.now();
+                    while (mipQ.length && performance.now() - t0 < 3) {
+                        var e = mipQ[0], s = e.mips[e.mips.length - 1];
+                        if (s.w > 1 || s.h > 1) mipNext(e);
+                        else mipQ.shift();
+                    }
+                }
+
+                function mul4(out, a, b) {
+                    for (var i = 0; i < 4; i++) {
+                        var a0 = a[i], a1 = a[4 + i], a2 = a[8 + i], a3 = a[12 + i];
+                        for (var j = 0; j < 4; j++) {
+                            out[j * 4 + i] = a0 * b[j * 4] + a1 * b[j * 4 + 1] + a2 * b[j * 4 + 2] + a3 * b[j * 4 + 3];
+                        }
+                    }
+                    return out;
+                }
+                function mul4Inst(out, a, arr, o) {
+                    for (var i = 0; i < 4; i++) {
+                        var a0 = a[i], a1 = a[4 + i], a2 = a[8 + i], a3 = a[12 + i];
+                        for (var j = 0; j < 4; j++) {
+                            out[j * 4 + i] = a0 * arr[o + j * 4] + a1 * arr[o + j * 4 + 1] + a2 * arr[o + j * 4 + 2] + a3 * arr[o + j * 4 + 3];
+                        }
+                    }
+                    return out;
+                }
+                var nrmM = new Float32Array(9);
+                function normalMat3(m) {
+                    var m0 = m[0], m1 = m[4], m2 = m[8],
+                        m3 = m[1], m4 = m[5], m5 = m[9],
+                        m6 = m[2], m7 = m[6], m8 = m[10];
+                    var c00 = m4 * m8 - m5 * m7, c01 = m5 * m6 - m3 * m8, c02 = m3 * m7 - m4 * m6;
+                    var c10 = m2 * m7 - m1 * m8, c11 = m0 * m8 - m2 * m6, c12 = m1 * m6 - m0 * m7;
+                    var c20 = m1 * m5 - m2 * m4, c21 = m2 * m3 - m0 * m5, c22 = m0 * m4 - m1 * m3;
+                    var det = m0 * c00 + m1 * c01 + m2 * c02;
+                    if (!det || !isFinite(det)) { nrmM[0] = 1; nrmM[1] = 0; nrmM[2] = 0; nrmM[3] = 0; nrmM[4] = 1; nrmM[5] = 0; nrmM[6] = 0; nrmM[7] = 0; nrmM[8] = 1; return nrmM; }
+                    var id = 1 / det;
+                    nrmM[0] = c00 * id; nrmM[1] = c01 * id; nrmM[2] = c02 * id;
+                    nrmM[3] = c10 * id; nrmM[4] = c11 * id; nrmM[5] = c12 * id;
+                    nrmM[6] = c20 * id; nrmM[7] = c21 * id; nrmM[8] = c22 * id;
+                    return nrmM;
+                }
+                function maxScale(m) {
+                    var x = Math.sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+                    var y = Math.sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
+                    var z = Math.sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
+                    return x > y ? (x > z ? x : z) : (y > z ? y : z);
+                }
+                function maxScaleAt(arr, o) {
+                    var x = Math.sqrt(arr[o] * arr[o] + arr[o + 1] * arr[o + 1] + arr[o + 2] * arr[o + 2]);
+                    var y = Math.sqrt(arr[o + 4] * arr[o + 4] + arr[o + 5] * arr[o + 5] + arr[o + 6] * arr[o + 6]);
+                    var z = Math.sqrt(arr[o + 8] * arr[o + 8] + arr[o + 9] * arr[o + 9] + arr[o + 10] * arr[o + 10]);
+                    return x > y ? (x > z ? x : z) : (y > z ? y : z);
+                }
+                function aces(x) {
+                    if (x <= 0) return 0;
+                    var y = x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14);
+                    return y > 1 ? 1 : y;
+                }
+
+                var curV = null;
+                var ambR = 0, ambG = 0, ambB = 0;
+                var hSR = 0, hSG = 0, hSB = 0, hGR = 0, hGG = 0, hGB = 0, hemiOn = false;
+                var dirN = 0;
+                var dCR = new Float32Array(8), dCG = new Float32Array(8), dCB = new Float32Array(8);
+                var dVX = new Float32Array(8), dVY = new Float32Array(8), dVZ = new Float32Array(8);
+                var fogOn = true, fogNear = 220, fogFar = 1100;
+                var fogR = 0.5, fogG = 0.7, fogB = 0.9;
+                var fogR255 = 128, fogG255 = 178, fogB255 = 230;
+                var PVf = new Float32Array(16);
+                var tmpMV = new Float32Array(16), tmpPV = new Float32Array(16);
+                var instMV = new Float32Array(16), instPV = new Float32Array(16);
+                var frustum = new Float32Array(24);
+
+                var STR = 15;
+                var vbA = new Float32Array(8 * STR), vbB = new Float32Array(8 * STR);
+                var clipBuf = null, clipN = 0;
+                var SX = new Float32Array(8), SY = new Float32Array(8), SZ = new Float32Array(8);
+                var CR = new Float32Array(8), CG = new Float32Array(8), CB = new Float32Array(8);
+                var FCR = new Float32Array(8), FCG = new Float32Array(8), FCB = new Float32Array(8);
+                var UW = new Float32Array(8), VW = new Float32Array(8), IW = new Float32Array(8);
+
+                var D = {
+                    mv: null, pv: null, nm: null, unlit: false, tex: null,
+                    specK: 0, specExp: 16, sR: 1, sG: 1, sB: 1,
+                    eR: 0, eG: 0, eB: 0, fogM: true, side: 0,
+                    blend: false, alphaOp: 1, alphaTest: 0, zwrite: true,
+                    repX: 1, repY: 1, offX: 0, offY: 0, flipY: true,
+                    wrapS: 1000, wrapT: 1000, mR: 1, mG: 1, mB: 1, flipN: false
+                };
+
+                function buildFrustum(E) {
+                    var p = [
+                        E[0] + E[3], E[4] + E[7], E[8] + E[11], E[12] + E[15],
+                        -E[0] + E[3], -E[4] + E[7], -E[8] + E[11], -E[12] + E[15],
+                        E[1] + E[3], E[5] + E[7], E[9] + E[11], E[13] + E[15],
+                        -E[1] + E[3], -E[5] + E[7], -E[9] + E[11], -E[13] + E[15],
+                        E[2] + E[3], E[6] + E[7], E[10] + E[11], E[14] + E[15],
+                        -E[2] + E[3], -E[6] + E[7], -E[10] + E[11], -E[14] + E[15]
+                    ];
+                    for (var i = 0; i < 6; i++) {
+                        var o = i * 4;
+                        var l = Math.sqrt(p[o] * p[o] + p[o + 1] * p[o + 1] + p[o + 2] * p[o + 2]) || 1;
+                        frustum[o] = p[o] / l; frustum[o + 1] = p[o + 1] / l;
+                        frustum[o + 2] = p[o + 2] / l; frustum[o + 3] = p[o + 3] / l;
+                    }
+                }
+                function sphereVisible(cx, cy, cz, r) {
+                    for (var i = 0; i < 6; i++) {
+                        var o = i * 4;
+                        if (frustum[o] * cx + frustum[o + 1] * cy + frustum[o + 2] * cz + frustum[o + 3] < -r) return false;
+                    }
+                    return true;
+                }
+
+                var opq = [], trn = [], lts = [];
+                function walk(o) {
+                    if (o.visible === false) return;
+                    if (o.isLight) { if (lts.length < 16) lts.push(o); return; }
+                    if (o.isMesh && o.material) {
+                        var mt = o.material;
+                        var isT = mt.transparent === true || (mt.opacity !== undefined && mt.opacity < 1);
+                        (isT ? trn : opq).push(o);
+                    }
+                    var ch = o.children;
+                    for (var i = 0; i < ch.length; i++) walk(ch[i]);
+                }
+                function byRenderOrder(a, b) { return (a.renderOrder || 0) - (b.renderOrder || 0); }
+                function byDepthFar(a, b) { return b.__softDepth - a.__softDepth; }
+
+                function prepLights() {
+                    ambR = ambG = ambB = 0; hSR = hSG = hSB = hGR = hGG = hGB = 0; hemiOn = false; dirN = 0;
+                    for (var i = 0; i < lts.length; i++) {
+                        var L = lts[i], it = L.intensity;
+                        if (L.isAmbientLight) {
+                            ambR += L.color.r * it; ambG += L.color.g * it; ambB += L.color.b * it;
+                        } else if (L.isHemisphereLight) {
+                            hSR += L.color.r * it; hSG += L.color.g * it; hSB += L.color.b * it;
+                            hGR += L.groundColor.r * it; hGG += L.groundColor.g * it; hGB += L.groundColor.b * it;
+                            hemiOn = true;
+                        } else if (L.isDirectionalLight && dirN < 8) {
+                            var tg = L.target;
+                            var dx = L.position.x - (tg ? tg.position.x : 0);
+                            var dy = L.position.y - (tg ? tg.position.y : 0);
+                            var dz = L.position.z - (tg ? tg.position.z : 0);
+                            var dl = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+                            dx /= dl; dy /= dl; dz /= dl;
+                            dVX[dirN] = curV[0] * dx + curV[4] * dy + curV[8] * dz;
+                            dVY[dirN] = curV[1] * dx + curV[5] * dy + curV[9] * dz;
+                            dVZ[dirN] = curV[2] * dx + curV[6] * dy + curV[10] * dz;
+                            dCR[dirN] = L.color.r * it; dCG[dirN] = L.color.g * it; dCB[dirN] = L.color.b * it;
+                            dirN++;
+                        }
+                    }
+                }
+
+                function transformV(dst, o, p, vi) {
+                    var x = p[vi * 3], y = p[vi * 3 + 1], z = p[vi * 3 + 2];
+                    var pv = D.pv;
+                    dst[o] = pv[0] * x + pv[4] * y + pv[8] * z + pv[12];
+                    dst[o + 1] = pv[1] * x + pv[5] * y + pv[9] * z + pv[13];
+                    dst[o + 2] = pv[2] * x + pv[6] * y + pv[10] * z + pv[14];
+                    dst[o + 3] = pv[3] * x + pv[7] * y + pv[11] * z + pv[15];
+                    var mv = D.mv;
+                    dst[o + 4] = mv[0] * x + mv[4] * y + mv[8] * z + mv[12];
+                    dst[o + 5] = mv[1] * x + mv[5] * y + mv[9] * z + mv[13];
+                    dst[o + 6] = mv[2] * x + mv[6] * y + mv[10] * z + mv[14];
+                }
+                function planeVal(s, o, pl) {
+                    if (pl === 0) return s[o + 3] - 0.02;
+                    if (pl === 1) return s[o + 2] + s[o + 3];
+                    return s[o + 3] - s[o + 2];
+                }
+                function clipPass(src, n, pl) {
+                    var dst = (src === vbA) ? vbB : vbA;
+                    var out = 0, pi = (n - 1) * STR, f, o;
+                    var fp = planeVal(src, pi, pl);
+                    var fpIn = fp >= 0;
+                    for (var i = 0; i < n; i++) {
+                        var pj = i * STR;
+                        var fc = planeVal(src, pj, pl);
+                        var fcIn = fc >= 0;
+                        if (fcIn !== fpIn) {
+                            var t = fp / (fp - fc);
+                            o = out * STR;
+                            for (f = 0; f < STR; f++) dst[o + f] = src[pi + f] + (src[pj + f] - src[pi + f]) * t;
+                            out++;
+                        }
+                        if (fcIn) {
+                            o = out * STR;
+                            for (f = 0; f < STR; f++) dst[o + f] = src[pj + f];
+                            out++;
+                        }
+                        pi = pj; fp = fc; fpIn = fcIn;
+                    }
+                    clipBuf = dst; clipN = out;
+                    return out;
+                }
+                function anyFail(src, n, pl) {
+                    for (var i = 0; i < n; i++) if (planeVal(src, i * STR, pl) < 0) return true;
+                    return false;
+                }
+
+                function shadeVert(s, o, k) {
+                    var nx = s[o + 7], ny = s[o + 8], nz = s[o + 9];
+                    var nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
+                    if (nl > 1e-6) { nx /= nl; ny /= nl; nz /= nl; } else { nx = 0; ny = 1; nz = 0; }
+                    if (D.flipN) { nx = -nx; ny = -ny; nz = -nz; }
+                    var lr, lg, lb;
+                    if (D.unlit) { lr = 1; lg = 1; lb = 1; }
+                    else {
+                        lr = ambR; lg = ambG; lb = ambB;
+                        if (hemiOn) {
+                            var hy = 0.5 + 0.5 * (curV[1] * nx + curV[5] * ny + curV[9] * nz);
+                            lr += hSR + (hGR - hSR) * hy;
+                            lg += hSG + (hGG - hSG) * hy;
+                            lb += hSB + (hGB - hSB) * hy;
+                        }
+                        var vx = -s[o + 4], vy = -s[o + 5], vz = -s[o + 6];
+                        var vl = Math.sqrt(vx * vx + vy * vy + vz * vz);
+                        if (vl < 1e-5) vl = 1;
+                        vx /= vl; vy /= vl; vz /= vl;
+                        var specK = D.specK;
+                        for (var d = 0; d < dirN; d++) {
+                            var dp = nx * dVX[d] + ny * dVY[d] + nz * dVZ[d];
+                            if (dp > 0) {
+                                lr += dCR[d] * dp; lg += dCG[d] * dp; lb += dCB[d] * dp;
+                                if (specK > 0) {
+                                    var hx = dVX[d] + vx, hy2 = dVY[d] + vy, hz = dVZ[d] + vz;
+                                    var hl = Math.sqrt(hx * hx + hy2 * hy2 + hz * hz);
+                                    if (hl < 1e-5) hl = 1;
+                                    var hd = (nx * hx + ny * hy2 + nz * hz) / hl;
+                                    if (hd > 0.25) {
+                                        var sp = Math.pow(hd, D.specExp) * specK;
+                                        lr += dCR[d] * sp * D.sR; lg += dCG[d] * sp * D.sG; lb += dCB[d] * sp * D.sB;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    var rr = s[o + 10] * lr + D.eR, rg = s[o + 11] * lg + D.eG, rb = s[o + 12] * lb + D.eB;
+                    rr = aces(rr); rg = aces(rg); rb = aces(rb);
+                    var t = 0;
+                    if (fogOn && D.fogM) {
+                        var dpt = -s[o + 6];
+                        t = (dpt - fogNear) / (fogFar - fogNear);
+                        if (t <= 0) t = 0; else if (t >= 1) t = 1; else t = t * t * (3 - 2 * t);
+                    }
+                    if (D.tex) {
+                        var q = 255 * (1 - t);
+                        CR[k] = rr * q; CG[k] = rg * q; CB[k] = rb * q;
+                        FCR[k] = fogR255 * t; FCG[k] = fogG255 * t; FCB[k] = fogB255 * t;
+                    } else {
+                        CR[k] = (rr * (1 - t) + fogR * t) * 255;
+                        CG[k] = (rg * (1 - t) + fogG * t) * 255;
+                        CB[k] = (rb * (1 - t) + fogB * t) * 255;
+                        FCR[k] = 0; FCG[k] = 0; FCB[k] = 0;
+                    }
+                }
+
+                function rasterTri(i0, i1, i2) {
+                    var x0 = SX[i0], y0 = SY[i0], x1 = SX[i1], y1 = SY[i1], x2 = SX[i2], y2 = SY[i2];
+                    var Dn = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+                    if (Dn === 0) return;
+                    var side = D.side;
+                    if (side === 0) { if (Dn >= 0) return; }
+                    else if (side === 1) { if (Dn <= 0) return; }
+                    var minx = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2);
+                    var maxx = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
+                    var miny = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2);
+                    var maxy = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
+                    var ix0 = Math.ceil(minx - 0.5), ix1 = Math.floor(maxx - 0.5);
+                    var iy0 = Math.ceil(miny - 0.5), iy1 = Math.floor(maxy - 0.5);
+                    if (ix0 < 0) ix0 = 0; if (iy0 < 0) iy0 = 0;
+                    if (ix1 > rw - 1) ix1 = rw - 1; if (iy1 > rh - 1) iy1 = rh - 1;
+                    if (ix0 > ix1 || iy0 > iy1) return;
+                    var iDn = 1 / Dn;
+                    var a0 = (y1 - y2) * iDn, b0 = (x2 - x1) * iDn, c0 = (x1 * y2 - x2 * y1) * iDn;
+                    var a1 = (y2 - y0) * iDn, b1 = (x0 - x2) * iDn, c1 = (x2 * y0 - x0 * y2) * iDn;
+                    var a2 = -a0 - a1, b2 = -b0 - b1, c2 = 1 - c0 - c1;
+                    var x = ix0 + 0.5, y = iy0 + 0.5;
+                    var zA = a0 * SZ[i0] + a1 * SZ[i1] + a2 * SZ[i2], zB = b0 * SZ[i0] + b1 * SZ[i1] + b2 * SZ[i2], zC = c0 * SZ[i0] + c1 * SZ[i1] + c2 * SZ[i2];
+                    var rA = a0 * CR[i0] + a1 * CR[i1] + a2 * CR[i2], rB = b0 * CR[i0] + b1 * CR[i1] + b2 * CR[i2], rC = c0 * CR[i0] + c1 * CR[i1] + c2 * CR[i2];
+                    var gA = a0 * CG[i0] + a1 * CG[i1] + a2 * CG[i2], gB = b0 * CG[i0] + b1 * CG[i1] + b2 * CG[i2], gC = c0 * CG[i0] + c1 * CG[i1] + c2 * CG[i2];
+                    var bA = a0 * CB[i0] + a1 * CB[i1] + a2 * CB[i2], bB = b0 * CB[i0] + b1 * CB[i1] + b2 * CB[i2], bC = c0 * CB[i0] + c1 * CB[i1] + c2 * CB[i2];
+                    var tex = D.tex, frA = 0, frB = 0, frC = 0, fgA = 0, fgB = 0, fgC = 0, fbA = 0, fbB = 0, fbC = 0;
+                    var uwA = 0, uwB = 0, uwC = 0, vwA = 0, vwB = 0, vwC = 0, iwA = 0, iwB = 0, iwC = 0;
+                    if (tex) {
+                        frA = a0 * FCR[i0] + a1 * FCR[i1] + a2 * FCR[i2]; frB = b0 * FCR[i0] + b1 * FCR[i1] + b2 * FCR[i2]; frC = c0 * FCR[i0] + c1 * FCR[i1] + c2 * FCR[i2];
+                        fgA = a0 * FCG[i0] + a1 * FCG[i1] + a2 * FCG[i2]; fgB = b0 * FCG[i0] + b1 * FCG[i1] + b2 * FCG[i2]; fgC = c0 * FCG[i0] + c1 * FCG[i1] + c2 * FCG[i2];
+                        fbA = a0 * FCB[i0] + a1 * FCB[i1] + a2 * FCB[i2]; fbB = b0 * FCB[i0] + b1 * FCB[i1] + b2 * FCB[i2]; fbC = c0 * FCB[i0] + c1 * FCB[i1] + c2 * FCB[i2];
+                        uwA = a0 * UW[i0] + a1 * UW[i1] + a2 * UW[i2]; uwB = b0 * UW[i0] + b1 * UW[i1] + b2 * UW[i2]; uwC = c0 * UW[i0] + c1 * UW[i1] + c2 * UW[i2];
+                        vwA = a0 * VW[i0] + a1 * VW[i1] + a2 * VW[i2]; vwB = b0 * VW[i0] + b1 * VW[i1] + b2 * VW[i2]; vwC = c0 * VW[i0] + c1 * VW[i1] + c2 * VW[i2];
+                        iwA = a0 * IW[i0] + a1 * IW[i1] + a2 * IW[i2]; iwB = b0 * IW[i0] + b1 * IW[i1] + b2 * IW[i2]; iwC = c0 * IW[i0] + c1 * IW[i1] + c2 * IW[i2];
+                    }
+                    var blend = D.blend, alphaOp = D.alphaOp, alphaTest = D.alphaTest;
+                    var zwrite = D.zwrite;
+                    var texU32 = tex ? tex.u32 : null, tw = tex ? tex.w : 0, th = tex ? tex.h : 0;
+                    var repX = D.repX, repY = D.repY, offX = D.offX, offY = D.offY;
+                    var wrapS = D.wrapS, wrapT = D.wrapT, flipY = D.flipY;
+                    if (tex && tex.mips.length > 1) {
+                        var iw0 = iwA * x + iwB * y + iwC;
+                        if (iw0 > 1e-7) {
+                            var u0w = uwA * x + uwB * y + uwC, v0w = vwA * x + vwB * y + vwC;
+                            var invW = 1 / (iw0 * iw0);
+                            var gU = Math.abs((uwA * iw0 - u0w * iwA) * invW);
+                            var gU2 = Math.abs((uwB * iw0 - u0w * iwB) * invW);
+                            if (gU2 > gU) gU = gU2;
+                            var gV = Math.abs((vwA * iw0 - v0w * iwA) * invW);
+                            var gV2 = Math.abs((vwB * iw0 - v0w * iwB) * invW);
+                            if (gV2 > gV) gV = gV2;
+                            gU *= repX * tw; gV *= repY * th;
+                            var gLod = gU > gV ? gU : gV;
+                            if (gLod > 1) {
+                                var lod = Math.floor(Math.log(gLod) * 1.4426950408889634 + 0.2);
+                                if (lod > tex.mips.length - 1) lod = tex.mips.length - 1;
+                                var tmip = tex.mips[lod];
+                                texU32 = tmip.u32; tw = tmip.w; th = tmip.h;
+                            }
+                        }
+                    }
+                    var rowIdx = iy0 * rw;
+                    var zv = zA * x + zB * y + zC, rv = rA * x + rB * y + rC, gv = gA * x + gB * y + gC, bv = bA * x + bB * y + bC;
+                    var l0 = a0 * x + b0 * y + c0, l1 = a1 * x + b1 * y + c1;
+                    var frv = 0, fgv = 0, fbv = 0, uwv = 0, vvw = 0, iwv = 0;
+                    if (tex) {
+                        frv = frA * x + frB * y + frC; fgv = fgA * x + fgB * y + fgC; fbv = fbA * x + fbB * y + fbC;
+                        uwv = uwA * x + uwB * y + uwC; vvw = vwA * x + vwB * y + vwC; iwv = iwA * x + iwB * y + iwC;
+                    }
+                    var md0 = a0 > 0 ? 1 : (a0 < 0 ? -1 : 0), sl0 = 0, ip0 = 0;
+                    if (md0) { sl0 = -b0 / a0; ip0 = -c0 / a0; }
+                    var md1 = a1 > 0 ? 1 : (a1 < 0 ? -1 : 0), sl1 = 0, ip1 = 0;
+                    if (md1) { sl1 = -b1 / a1; ip1 = -c1 / a1; }
+                    var md2 = a2 > 0 ? 1 : (a2 < 0 ? -1 : 0), sl2 = 0, ip2 = 0;
+                    if (md2) { sl2 = -b2 / a2; ip2 = -c2 / a2; }
+                    for (var yy = iy0; yy <= iy1; yy++) {
+                        var yc = yy + 0.5, bn;
+                        var xs = ix0, xe = ix1;
+                        if (md0) {
+                            bn = sl0 * yc + ip0;
+                            if (bn > 65536) bn = 65536; else if (bn < -65536) bn = -65536;
+                            bn = bn | 0;
+                            if (md0 > 0) { if (bn > xs) xs = bn; } else if (bn < xe) xe = bn;
+                        }
+                        if (md1) {
+                            bn = sl1 * yc + ip1;
+                            if (bn > 65536) bn = 65536; else if (bn < -65536) bn = -65536;
+                            bn = bn | 0;
+                            if (md1 > 0) { if (bn > xs) xs = bn; } else if (bn < xe) xe = bn;
+                        }
+                        if (md2) {
+                            bn = sl2 * yc + ip2;
+                            if (bn > 65536) bn = 65536; else if (bn < -65536) bn = -65536;
+                            bn = bn | 0;
+                            if (md2 > 0) { if (bn > xs) xs = bn; } else if (bn < xe) xe = bn;
+                        }
+                        if (xs <= xe) {
+                        var dxs = xs - ix0;
+                        var xi = rowIdx + xs;
+                        var zz = zv + zA * dxs, rr = rv + rA * dxs, gg = gv + gA * dxs, bb2 = bv + bA * dxs;
+                        var q0 = l0 + a0 * dxs, q1 = l1 + a1 * dxs;
+                        var fr2 = frv + frA * dxs, fg2 = fgv + fgA * dxs, fb2 = fbv + fbA * dxs;
+                        var uw2 = uwv + uwA * dxs, vw2 = vvw + vwA * dxs, iw2 = iwv + iwA * dxs;
+                        for (var xx = xs; xx <= xe; xx++) {
+                            if (q0 >= 0 && q1 >= 0 && q0 + q1 <= 1 && zz < zb[xi]) {
+                                if (!tex) {
+                                    var cr = rr < 0 ? 0 : rr > 255 ? 255 : rr | 0;
+                                    var cg = gg < 0 ? 0 : gg > 255 ? 255 : gg | 0;
+                                    var cb = bb2 < 0 ? 0 : bb2 > 255 ? 255 : bb2 | 0;
+                                    if (!blend) {
+                                        px[xi] = 0xFF000000 | (cb << 16) | (cg << 8) | cr;
+                                        if (zwrite) zb[xi] = zz;
+                                    } else {
+                                        var dstc = px[xi], ia = 1 - alphaOp;
+                                        var nr = cr * alphaOp + (dstc & 255) * ia;
+                                        var ng = cg * alphaOp + ((dstc >> 8) & 255) * ia;
+                                        var nb = cb * alphaOp + ((dstc >> 16) & 255) * ia;
+                                        px[xi] = 0xFF000000 | ((nb | 0) << 16) | ((ng | 0) << 8) | (nr | 0);
+                                    }
+                                } else {
+                                    var wv = 1 / iw2;
+                                    var u = uw2 * wv, v = vw2 * wv;
+                                    u = u * repX + offX; v = v * repY + offY;
+                                    if (wrapS === 1000) { u -= u | 0; if (u < 0) u += 1; }
+                                    else if (wrapS === 1002) { u = u - 2 * Math.floor(u * 0.5); if (u > 1) u = 2 - u; }
+                                    else { if (u < 0) u = 0; else if (u > 1) u = 1; }
+                                    if (wrapT === 1000) { v -= v | 0; if (v < 0) v += 1; }
+                                    else if (wrapT === 1002) { v = v - 2 * Math.floor(v * 0.5); if (v > 1) v = 2 - v; }
+                                    else { if (v < 0) v = 0; else if (v > 1) v = 1; }
+                                    if (flipY) v = 1 - v;
+                                    var fxU = u * tw - 0.5, fyU = v * th - 0.5;
+                                    var bx0 = fxU >= 0 ? (fxU | 0) : -1, by0 = fyU >= 0 ? (fyU | 0) : -1;
+                                    var btx = fxU - bx0, bty = fyU - by0;
+                                    var bx1 = bx0 + 1, by1 = by0 + 1;
+                                    if (wrapS === 1000) {
+                                        if (bx0 < 0) bx0 += tw; else if (bx0 >= tw) bx0 -= tw;
+                                        if (bx1 < 0) bx1 += tw; else if (bx1 >= tw) bx1 -= tw;
+                                    } else {
+                                        if (bx0 < 0) bx0 = 0; else if (bx0 >= tw) bx0 = tw - 1;
+                                        if (bx1 < 0) bx1 = 0; else if (bx1 >= tw) bx1 = tw - 1;
+                                    }
+                                    if (wrapT === 1000) {
+                                        if (by0 < 0) by0 += th; else if (by0 >= th) by0 -= th;
+                                        if (by1 < 0) by1 += th; else if (by1 >= th) by1 -= th;
+                                    } else {
+                                        if (by0 < 0) by0 = 0; else if (by0 >= th) by0 = th - 1;
+                                        if (by1 < 0) by1 = 0; else if (by1 >= th) by1 = th - 1;
+                                    }
+                                    var b00 = texU32[by0 * tw + bx0], b10 = texU32[by0 * tw + bx1];
+                                    var b01 = texU32[by1 * tw + bx0], b11 = texU32[by1 * tw + bx1];
+                                    var ta = 255;
+                                    if (alphaTest > 0 || blend) {
+                                        ta = (b00 >>> 24) + ((((b10 >>> 24) - (b00 >>> 24)) * btx) | 0);
+                                        var ta1 = (b01 >>> 24) + ((((b11 >>> 24) - (b01 >>> 24)) * btx) | 0);
+                                        ta = ta + (((ta1 - ta) * bty) | 0);
+                                    }
+                                    if (alphaTest > 0 && ta < alphaTest) {  }
+                                    else {
+                                        var tr = (b00 & 255) + ((((b10 & 255) - (b00 & 255)) * btx) | 0);
+                                        var tg2 = (((b00 >> 8) & 255) + ((((b10 >> 8) & 255) - ((b00 >> 8) & 255)) * btx) | 0);
+                                        var tb2 = (((b00 >> 16) & 255) + ((((b10 >> 16) & 255) - ((b00 >> 16) & 255)) * btx) | 0);
+                                        var tr1 = (b01 & 255) + ((((b11 & 255) - (b01 & 255)) * btx) | 0);
+                                        var tg1 = (((b01 >> 8) & 255) + ((((b11 >> 8) & 255) - ((b01 >> 8) & 255)) * btx) | 0);
+                                        var tb1 = (((b01 >> 16) & 255) + ((((b11 >> 16) & 255) - ((b01 >> 16) & 255)) * btx) | 0);
+                                        tr = tr + (((tr1 - tr) * bty) | 0);
+                                        tg2 = tg2 + (((tg1 - tg2) * bty) | 0);
+                                        tb2 = tb2 + (((tb1 - tb2) * bty) | 0);
+                                        var cr2 = tr * rr * 0.0039215686 + fr2;
+                                        var cg2 = tg2 * gg * 0.0039215686 + fg2;
+                                        var cb3 = tb2 * bb2 * 0.0039215686 + fb2;
+                                        cr2 = cr2 < 0 ? 0 : cr2 > 255 ? 255 : cr2 | 0;
+                                        cg2 = cg2 < 0 ? 0 : cg2 > 255 ? 255 : cg2 | 0;
+                                        cb3 = cb3 < 0 ? 0 : cb3 > 255 ? 255 : cb3 | 0;
+                                        if (!blend) {
+                                            px[xi] = 0xFF000000 | (cb3 << 16) | (cg2 << 8) | cr2;
+                                            if (zwrite) zb[xi] = zz;
+                                        } else {
+                                            var sa = ta * alphaOp * 0.0039215686;
+                                            var dstc2 = px[xi], ia2 = 1 - sa;
+                                            var nr2 = cr2 * sa + (dstc2 & 255) * ia2;
+                                            var ng2 = cg2 * sa + ((dstc2 >> 8) & 255) * ia2;
+                                            var nb2 = cb3 * sa + ((dstc2 >> 16) & 255) * ia2;
+                                            px[xi] = 0xFF000000 | ((nb2 | 0) << 16) | ((ng2 | 0) << 8) | (nr2 | 0);
+                                        }
+                                    }
+                                }
+                            }
+                            zz += zA; rr += rA; gg += gA; bb2 += bA;
+                            if (tex) { fr2 += frA; fg2 += fgA; fb2 += fbA; uw2 += uwA; vw2 += vwA; iw2 += iwA; }
+                            q0 += a0; q1 += a1;
+                            xi++;
+                        }
+                        }
+                        zv += zB; rv += rB; gv += gB; bv += bB;
+                        l0 += b0; l1 += b1;
+                        if (tex) { frv += frB; fgv += fgB; fbv += fbB; uwv += uwB; vvw += vwB; iwv += iwB; }
+                        rowIdx += rw;
+                    }
+                }
+
+                function drawOne(m) {
+                    var mat = m.material;
+                    if (!mat || mat.visible === false) return;
+                    var geo = m.geometry;
+                    var posA = geo && geo.attributes && geo.attributes.position;
+                    if (!posA) return;
+                    var M = m.matrixWorld.elements;
+                    var PV = mul4(tmpPV, PVf, M);
+                    var MV = mul4(tmpMV, curV, M);
+                    var inst = m.isInstancedMesh ? m : null;
+                    var bs = geo.boundingSphere;
+                    if (!bs) { geo.computeBoundingSphere(); bs = geo.boundingSphere; }
+                    if (!inst && bs && m.frustumCulled !== false) {
+                        var sc = maxScale(M);
+                        var wx = M[0] * bs.center.x + M[4] * bs.center.y + M[8] * bs.center.z + M[12];
+                        var wy = M[1] * bs.center.x + M[5] * bs.center.y + M[9] * bs.center.z + M[13];
+                        var wz = M[2] * bs.center.x + M[6] * bs.center.y + M[10] * bs.center.z + M[14];
+                        if (!sphereVisible(wx, wy, wz, bs.radius * sc)) return;
+                    }
+
+                    var mt = mat;
+                    D.unlit = mt.isMeshBasicMaterial === true;
+                    var opacity = mt.opacity === undefined ? 1 : mt.opacity;
+                    var isT = mt.transparent === true || opacity < 1;
+                    D.blend = isT;
+                    D.alphaOp = opacity;
+                    D.alphaTest = mt.alphaTest || 0;
+                    D.zwrite = isT ? false : (mt.depthWrite !== false);
+                    D.side = mt.side === undefined ? 0 : mt.side;
+                    D.fogM = mt.fog !== false;
+                    var tex = null, map = mt.map;
+                    var uvA = geo.attributes.uv;
+                    if (map && uvA) {
+                        tex = texPixels(map);
+                        D.repX = map.repeat ? map.repeat.x : 1; D.repY = map.repeat ? map.repeat.y : 1;
+                        D.offX = map.offset ? map.offset.x : 0; D.offY = map.offset ? map.offset.y : 0;
+                        D.wrapS = map.wrapS; D.wrapT = map.wrapT;
+                        D.flipY = map.flipY !== false;
+                    }
+                    D.tex = tex;
+                    var mc = mt.color;
+                    D.mR = mc ? mc.r : 1; D.mG = mc ? mc.g : 1; D.mB = mc ? mc.b : 1;
+                    var em = mt.emissive;
+                    D.eR = em ? em.r : 0; D.eG = em ? em.g : 0; D.eB = em ? em.b : 0;
+                    D.specK = 0; D.specExp = 16; D.sR = 1; D.sG = 1; D.sB = 1;
+                    if (!D.unlit) {
+                        if (mt.isMeshPhongMaterial) {
+                            D.specExp = mt.shininess || 1;
+                            D.specK = D.specExp > 0.5 ? 1 : 0;
+                            var spc = mt.specular;
+                            if (spc) { D.sR = spc.r; D.sG = spc.g; D.sB = spc.b; }
+                        } else if (mt.isMeshStandardMaterial) {
+                            var rough = mt.roughness === undefined ? 1 : mt.roughness;
+                            var metal = mt.metalness === undefined ? 0 : mt.metalness;
+                            var gg = 1 - rough;
+                            D.specExp = 4 + 220 * gg * gg;
+                            D.specK = 0.1 + 0.9 * metal + (mt.clearcoat || 0) * 0.55;
+                            D.sR = 1 + (D.mR - 1) * metal;
+                            D.sG = 1 + (D.mG - 1) * metal;
+                            D.sB = 1 + (D.mB - 1) * metal;
+                        }
+                    }
+
+                    var idxA = geo.index;
+                    var idxArr = idxA ? idxA.array : null;
+                    var vcount = posA.count;
+                    var triN = (idxArr ? idxA.count : vcount) / 3 | 0;
+                    if (triN <= 0) return;
+                    var norA = geo.attributes.normal;
+                    var colA = mt.vertexColors === true ? geo.attributes.color : null;
+                    var instArr = inst ? m.instanceMatrix.array : null;
+                    var iCol = inst && m.instanceColor ? m.instanceColor.array : null;
+                    var instCount = inst ? Math.min(m.count || 0, (instArr.length / 16) | 0) : 1;
+                    if (inst && instCount <= 0) return;
+                    var p = posA.array;
+                    var bsI = bs;
+                    var objScale = maxScale(M);
+
+                    D.mv = MV; D.pv = PV;
+                    R.info.render.calls++;
+
+                    for (var ii = 0; ii < instCount; ii++) {
+                        var icol3 = 0;
+                        if (inst) {
+                            var io = ii * 16;
+                            var ox = instArr[io + 12], oy = instArr[io + 13], oz = instArr[io + 14];
+                            var iwx = M[0] * ox + M[4] * oy + M[8] * oz + M[12];
+                            var iwy = M[1] * ox + M[5] * oy + M[9] * oz + M[13];
+                            var iwz = M[2] * ox + M[6] * oy + M[10] * oz + M[14];
+                            var isc = maxScaleAt(instArr, io) * objScale;
+                            if (bsI && !sphereVisible(iwx, iwy, iwz, bsI.radius * isc)) continue;
+                            mul4Inst(instMV, MV, instArr, io);
+                            mul4Inst(instPV, PV, instArr, io);
+                            D.mv = instMV; D.pv = instPV;
+                            D.nm = normalMat3(instMV);
+                            icol3 = iCol ? ii * 3 : -1;
+                        } else {
+                            D.nm = normalMat3(MV);
+                        }
+                        drawTris(p, idxArr, norA, uvA, colA, iCol, icol3, triN);
+                    }
+                    D.mv = MV; D.pv = PV;
+                }
+
+                function drawTris(p, idxArr, norA, uvA, colA, iCol, icol3, triN) {
+                    var norR = norA ? norA.array : null;
+                    var uvR = uvA ? uvA.array : null;
+                    var colR = colA ? colA.array : null;
+                    for (var t = 0; t < triN; t++) {
+                        var i0, i1, i2;
+                        if (idxArr) { i0 = idxArr[t * 3]; i1 = idxArr[t * 3 + 1]; i2 = idxArr[t * 3 + 2]; }
+                        else { i0 = t * 3; i1 = t * 3 + 1; i2 = t * 3 + 2; }
+                        transformV(vbA, 0, p, i0);
+                        transformV(vbA, STR, p, i1);
+                        transformV(vbA, STR * 2, p, i2);
+                        var nm = D.nm, mv = D.mv;
+                        var k;
+                        for (k = 0; k < 3; k++) {
+                            var vi = k === 0 ? i0 : (k === 1 ? i1 : i2);
+                            var o = k * STR;
+                            if (norR) {
+                                var nx = norR[vi * 3], ny = norR[vi * 3 + 1], nz = norR[vi * 3 + 2];
+                                vbA[o + 7] = nm[0] * nx + nm[1] * ny + nm[2] * nz;
+                                vbA[o + 8] = nm[3] * nx + nm[4] * ny + nm[5] * nz;
+                                vbA[o + 9] = nm[6] * nx + nm[7] * ny + nm[8] * nz;
+                            } else {
+                                vbA[o + 7] = 0; vbA[o + 8] = 1; vbA[o + 9] = 0;
+                            }
+                            var br = D.mR, bg = D.mG, bb = D.mB;
+                            if (colR) { br *= colR[vi * 3]; bg *= colR[vi * 3 + 1]; bb *= colR[vi * 3 + 2]; }
+                            if (iCol && icol3 >= 0) { br *= iCol[icol3]; bg *= iCol[icol3 + 1]; bb *= iCol[icol3 + 2]; }
+                            vbA[o + 10] = br; vbA[o + 11] = bg; vbA[o + 12] = bb;
+                            if (uvR) { vbA[o + 13] = uvR[vi * 2]; vbA[o + 14] = uvR[vi * 2 + 1]; }
+                            else { vbA[o + 13] = 0; vbA[o + 14] = 0; }
+                        }
+                        if (!norA) {
+                            var e1x = vbA[STR + 4] - vbA[4], e1y = vbA[STR + 5] - vbA[5], e1z = vbA[STR + 6] - vbA[6];
+                            var e2x = vbA[STR * 2 + 4] - vbA[4], e2y = vbA[STR * 2 + 5] - vbA[5], e2z = vbA[STR * 2 + 6] - vbA[6];
+                            var fx = e1y * e2z - e1z * e2y, fy = e1z * e2x - e1x * e2z, fz = e1x * e2y - e1y * e2x;
+                            var fl = Math.sqrt(fx * fx + fy * fy + fz * fz);
+                            if (fl > 1e-6) { fx /= fl; fy /= fl; fz /= fl; } else { fx = 0; fy = 1; fz = 0; }
+                            for (k = 0; k < 3; k++) { vbA[k * STR + 7] = fx; vbA[k * STR + 8] = fy; vbA[k * STR + 9] = fz; }
+                        }
+                        var src = vbA, n = 3;
+                        var cm = clipMode3();
+                        if (cm === 2) continue;
+                        if (cm === 1) {
+                            clipPass(vbA, 3, 0); n = clipN; src = clipBuf;
+                            if (n < 3) continue;
+                            if (anyFail(src, n, 1)) { clipPass(src, n, 1); n = clipN; src = clipBuf; if (n < 3) continue; }
+                            if (anyFail(src, n, 2)) { clipPass(src, n, 2); n = clipN; src = clipBuf; if (n < 3) continue; }
+                        }
+                        for (k = 0; k < n; k++) {
+                            var oo = k * STR;
+                            var cw = src[oo + 3];
+                            var iw = 1 / cw;
+                            SX[k] = (src[oo] * iw * 0.5 + 0.5) * rw;
+                            SY[k] = (0.5 - src[oo + 1] * iw * 0.5) * rh;
+                            SZ[k] = src[oo + 2] * iw;
+                            UW[k] = src[oo + 13] * iw;
+                            VW[k] = src[oo + 14] * iw;
+                            IW[k] = iw;
+                        }
+                        if (!isFinite(SX[0]) || !isFinite(SY[0]) || !isFinite(SZ[0])) { continue; }
+                        if (offscreenN(n)) { continue; }
+                        var ar = (SX[1] - SX[0]) * (SY[2] - SY[0]) - (SX[2] - SX[0]) * (SY[1] - SY[0]);
+                        if (D.side === 0) { if (ar >= 0) continue; }
+                        else if (D.side === 1) { if (ar <= 0) continue; }
+                        D.flipN = (D.side === 2 && !D.unlit) ? ar > 0 : false;
+                        for (k = 0; k < n; k++) shadeVert(src, k * STR, k);
+                        for (k = 1; k < n - 1; k++) rasterTri(0, k, k + 1);
+                        R.info.render.triangles++;
+                    }
+                }
+                function clipMode3() {
+                    var a = 0, b = 0, c = 0;
+                    for (var k = 0; k < 3; k++) {
+                        var o = k * STR;
+                        var w = vbA[o + 3], z = vbA[o + 2];
+                        if (w < 0.02) a++;
+                        if (z + w < 0) b++;
+                        if (w - z < 0) c++;
+                    }
+                    if (a === 3 || b === 3 || c === 3) return 2;
+                    if (a || b || c) return 1;
+                    return 0;
+                }
+                function offscreenN(n) {
+                    var mnx = 1e30, mxx = -1e30, mny = 1e30, mxy = -1e30;
+                    for (var k = 0; k < n; k++) {
+                        var sxk = SX[k], syk = SY[k];
+                        if (sxk < mnx) mnx = sxk; if (sxk > mxx) mxx = sxk;
+                        if (syk < mny) mny = syk; if (syk > mxy) mxy = syk;
+                    }
+                    if (mnx > rw || mxx < 0 || mny > rh || mxy < 0) return true;
+                    return false;
+                }
+
+                function render(scene, camera) {
+                    if (!img) resize(curW, curH);
+                    mipPump();
+                    if (scene.matrixWorldAutoUpdate !== false) scene.updateMatrixWorld();
+                    if (camera.parent === null && camera.matrixWorldAutoUpdate !== false) camera.updateMatrixWorld();
+                    else camera.updateMatrixWorld();
+                    curV = camera.matrixWorldInverse.elements;
+                    mul4(PVf, camera.projectionMatrix.elements, curV);
+                    buildFrustum(PVf);
+                    opq.length = 0; trn.length = 0; lts.length = 0;
+                    walk(scene);
+                    prepLights();
+                    var fog = scene.fog;
+                    if (fog) {
+                        fogOn = true; fogNear = fog.near; fogFar = fog.far;
+                        fogR = fog.color.r; fogG = fog.color.g; fogB = fog.color.b;
+                        fogR255 = fogR * 255; fogG255 = fogG * 255; fogB255 = fogB * 255;
+                        if (W15k) {
+                            var _t15 = W15k[w15Idx(camX, camZ)] - 4.5;
+                            fogR = Math.max(0, Math.min(1, fogR - _t15 * 0.016));
+                            fogG = Math.max(0, Math.min(1, fogG - _t15 * 0.006));
+                            fogB = Math.max(0, Math.min(1, fogB + _t15 * 0.014));
+                            fogR255 = fogR * 255; fogG255 = fogG * 255; fogB255 = fogB * 255;
+                        }
+                    } else fogOn = false;
+                    var clrR = (fogOn ? fogR : 0.47) * 255 | 0;
+                    var clrG = (fogOn ? fogG : 0.66) * 255 | 0;
+                    var clrB = (fogOn ? fogB : 0.86) * 255 | 0;
+                    px.fill(0xFF000000 | (clrB << 16) | (clrG << 8) | clrR);
+                    zb.fill(1);
+                    R.info.render.calls = 0; R.info.render.triangles = 0;
+                    if (opq.length > 1) opq.sort(byRenderOrder);
+                    for (var i = 0; i < opq.length; i++) drawOne(opq[i]);
+                    if (trn.length) {
+                        for (i = 0; i < trn.length; i++) {
+                            var tm = trn[i], tbs = tm.geometry && tm.geometry.boundingSphere;
+                            if (!tbs) { if (tm.geometry) tm.geometry.computeBoundingSphere(); tbs = tm.geometry.boundingSphere; }
+                            var TM = tm.matrixWorld.elements;
+                            var cwx = TM[0] * tbs.center.x + TM[4] * tbs.center.y + TM[8] * tbs.center.z + TM[12];
+                            var cwy = TM[1] * tbs.center.x + TM[5] * tbs.center.y + TM[9] * tbs.center.z + TM[13];
+                            var cwz = TM[2] * tbs.center.x + TM[6] * tbs.center.y + TM[10] * tbs.center.z + TM[14];
+                            tm.__softDepth = -(curV[2] * cwx + curV[6] * cwy + curV[10] * cwz + curV[14]);
+                        }
+                        trn.sort(byDepthFar);
+                        for (i = 0; i < trn.length; i++) drawOne(trn[i]);
+                    }
+                    ctx.putImageData(img, 0, 0);
+                }
+
+                return R;
+            }
+
+            function initThree() {
+                if (!window.THREE) { showWebGLRequired('three.js 未加载'); return false; }
+                try {
+                    threeScene = new THREE.Scene();
+                    threeCamera = new THREE.PerspectiveCamera(t3Fov(), W / H, 1, 14000);
+                    threeCamera.rotation.order = 'YXZ';
+                    applyCamShift();
+
+                    threeScene.fog = new THREE.Fog(0x88bbee, 220, VIEW_DIST);
+                    T3.amb = new THREE.AmbientLight(0xffffff, 0.55);
+                    threeScene.add(T3.amb);
+                    T3.hemi = new THREE.HemisphereLight(0xbcd8ff, 0x4a5238, 0.6);
+                    threeScene.add(T3.hemi);
+                    T3.dir = new THREE.DirectionalLight(0xffffff, 1.0);
+                    T3.dir.castShadow = true;
+                    T3.dir.shadow.mapSize.set(2048, 2048);
+                    T3.dir.shadow.camera.near = 50;
+                    T3.dir.shadow.camera.far = 900;
+                    T3.dir.shadow.camera.left = -160;
+                    T3.dir.shadow.camera.right = 160;
+                    T3.dir.shadow.camera.top = 160;
+                    T3.dir.shadow.camera.bottom = -160;
+                    T3.dir.shadow.bias = -0.0004;
+                    if ('normalBias' in T3.dir.shadow) T3.dir.shadow.normalBias = 0.03;
+                    threeScene.add(T3.dir);
+                    T3.fill = new THREE.DirectionalLight(0xffe9d2, 0.3);
+                    T3.fill.position.set(-140, 90, -110);
+                    threeScene.add(T3.fill);
+                    threeScene.add(T3.dir.target);
+
+                    T3.skyCv = document.createElement('canvas');
+                    T3.skyCv.width = 1280; T3.skyCv.height = 640;
+                    T3.skyCx = T3.skyCv.getContext('2d');
+                    T3.skyTex = new THREE.CanvasTexture(T3.skyCv);
+                    var skyGeo = new THREE.SphereGeometry(9000, 32, 16);
+                    var skyMat = new THREE.MeshBasicMaterial({ map: T3.skyTex, side: THREE.BackSide, fog: false, depthWrite: false });
+                    T3.sky = new THREE.Mesh(skyGeo, skyMat);
+                    T3.sky.renderOrder = 900;
+                    threeScene.add(T3.sky);
+
+                    var tg = new THREE.PlaneGeometry(T3_SIZE, T3_SIZE, T3_SEG, T3_SEG);
+                    tg.rotateX(-Math.PI / 2);
+                    var vcount = tg.attributes.position.count;
+                    tg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(vcount * 3), 3));
+                    T3.tGeo = tg;
+                    T3.tPos = tg.attributes.position;
+                    T3.tCol = tg.attributes.color;
+                    var tmat = new THREE.MeshPhongMaterial({ vertexColors: true, map: makeGrainTexture(), specular: 0x15181d, shininess: 6 });
+                    T3.terrain = new THREE.Mesh(tg, tmat);
+                    T3.terrain.frustumCulled = false;
+                    T3.terrain.receiveShadow = true;
+                    threeScene.add(T3.terrain);
+
+                    T3.zoneRing = makeZoneRing(0xff8a1e, 0.85, 0.94, 1.0);
+                    T3.zoneNext = makeZoneRing(0xffffff, 0.5, 0.965, 1.0);
+                    T3.zoneWall = makeZoneWall(0xff5a2a);
+                    threeScene.add(T3.zoneRing); threeScene.add(T3.zoneNext); threeScene.add(T3.zoneWall);
+
+                    var trunkGeo = new THREE.CylinderGeometry(0.5, 0.62, 1, 6);
+                    trunkGeo.translate(0, 0.5, 0);
+                    T3.trunk = new THREE.InstancedMesh(trunkGeo,
+                        new THREE.MeshLambertMaterial({ color: 0xffffff }), LEAF_MAX);
+                    threeScene.add(T3.trunk);
+                    var pineA = new THREE.ConeGeometry(1, 0.5, 7); pineA.translate(0, 0.25, 0);
+                    var pineB = new THREE.ConeGeometry(0.74, 0.42, 7); pineB.translate(0, 0.56, 0);
+                    var pineC = new THREE.ConeGeometry(0.48, 0.36, 7); pineC.translate(0, 0.86, 0);
+                    var oakA = new THREE.SphereGeometry(0.62, 8, 6); oakA.translate(0, 0.5, 0);
+                    var oakB = new THREE.SphereGeometry(0.44, 7, 5); oakB.translate(0.34, 0.4, 0.12);
+                    var oakC = new THREE.SphereGeometry(0.4, 7, 5); oakC.translate(-0.3, 0.46, -0.1);
+                    var oakD = new THREE.SphereGeometry(0.36, 7, 5); oakD.translate(0.05, 0.78, -0.05);
+                    var palmA = new THREE.SphereGeometry(1, 8, 5); palmA.scale(1, 0.34, 1); palmA.translate(0, 0.55, 0);
+                    var palmB = new THREE.SphereGeometry(0.3, 7, 5); palmB.translate(0, 0.78, 0);
+                    var leafGeos = [
+                        mergeGeo([pineA, pineB, pineC]),
+                        mergeGeo([oakA, oakB, oakC, oakD]),
+                        mergeGeo([palmA, palmB])
+                    ];
+                    for (var li = 0; li < 3; li++) {
+                        T3.leaf[li] = new THREE.InstancedMesh(leafGeos[li],
+                            new THREE.MeshLambertMaterial({ color: 0xffffff }), LEAF_MAX);
+                        threeScene.add(T3.leaf[li]);
+                    }
+
+                    var boxGeo = new THREE.BoxGeometry(1, 1, 1);
+                    var roofGeo = new THREE.BoxGeometry(1, 1, 1);
+                    var roofDetGeo = new THREE.BoxGeometry(1, 1, 1);
+                    var roofDetMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+                    var roofDets = [];
+                    var _rdDummy = new THREE.Object3D();
+                    function pushRoofDet(x, y, z, ry, sx, sy, sz, col) {
+                        _rdDummy.position.set(x, y, z);
+                        _rdDummy.rotation.set(0, ry || 0, 0);
+                        _rdDummy.scale.set(sx, sy, sz);
+                        _rdDummy.updateMatrix();
+                        roofDets.push({ m: _rdDummy.matrix.clone(), c: col || '#8a9098' });
+                    }
+                    for (var bi = 0; bi < buildings.length; bi++) {
+                        var b = buildings[bi];
+                        var wt = buildingWallTex(b);
+                        var wmat = new THREE.MeshLambertMaterial({ map: wt, color: new THREE.Color(b.color || '#aaaaaa') });
+                        var mesh = new THREE.Mesh(boxGeo, wmat);
+                        mesh.scale.set(b.w, b.h, b.d);
+                        mesh.position.set(b.x, b.y + b.h / 2, b.z);
+                        mesh.rotation.y = b.rot || 0;
+                        mesh.matrixAutoUpdate = false; mesh.updateMatrix();
+                        mesh.userData.bld = b;
+                        threeScene.add(mesh);
+                        T3.blds.push(mesh);
+                        var rmat = new THREE.MeshLambertMaterial({ color: new THREE.Color(b.roofColor || '#555555') });
+                        var pitched = (b.style === 'house' || b.style === 'villa');
+                        var roof;
+                        var roofTopY = b.y + b.h;
+                        if (pitched) {
+                            roof = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1, 4), rmat);
+                            roof.scale.set(b.w * 1.5, b.h * 0.5, b.d * 1.5);
+                            roof.position.set(b.x, b.y + b.h + b.h * 0.25, b.z);
+                            roof.rotation.y = (b.rot || 0) + Math.PI / 4;
+                            roofTopY = b.y + b.h + b.h * 0.5;
+                            var chA = Math.random() * Math.PI * 2;
+                            pushRoofDet(b.x + Math.cos(chA) * b.w * 0.22, b.y + b.h + b.h * 0.34,
+                                b.z + Math.sin(chA) * b.d * 0.22, b.rot, 1.1, b.h * 0.42, 1.1, '#6a5a52');
+                        } else {
+                            roof = new THREE.Mesh(roofGeo, rmat);
+                            roof.scale.set(b.w * 1.03, Math.max(1.2, b.h * 0.06), b.d * 1.03);
+                            roof.position.set(b.x, b.y + b.h + Math.max(1.2, b.h * 0.06) / 2, b.z);
+                            roof.rotation.y = b.rot || 0;
+                            roofTopY = b.y + b.h + Math.max(1.2, b.h * 0.06);
+                            var e = b.rot || 0, cs = Math.cos(e), sn = Math.sin(e);
+                            var hw = b.w * 0.515, hd = b.d * 0.515, ph = 1.1, pt = 0.5;
+                            var cx = b.x, cz = b.z, cy = roofTopY + ph * 0.5;
+                            pushRoofDet(cx + sn * hd, cy, cz + cs * hd, e, b.w * 1.03, ph, pt, b.roofColor);
+                            pushRoofDet(cx - sn * hd, cy, cz - cs * hd, e, b.w * 1.03, ph, pt, b.roofColor);
+                            pushRoofDet(cx + cs * hw, cy, cz - sn * hw, e, pt, ph, b.d * 1.03, b.roofColor);
+                            pushRoofDet(cx - cs * hw, cy, cz + sn * hw, e, pt, ph, b.d * 1.03, b.roofColor);
+                            if (b.h > 22) {
+                                var ux = (Math.random() - 0.5) * b.w * 0.4, uz = (Math.random() - 0.5) * b.d * 0.4;
+                                var urx = cx + cs * ux + sn * uz, urz = cz - sn * ux + cs * uz;
+                                pushRoofDet(urx, roofTopY + 1.6, urz, e, Math.min(6, b.w * 0.3), 3.2, Math.min(5, b.d * 0.3), '#7a828c');
+                                if (Math.random() < 0.5) {
+                                    pushRoofDet(urx + 2.5, roofTopY + 4.4, urz, e, 2.2, 2.4, 2.2, '#9aa2aa');
+                                }
+                                if (Math.random() < 0.45) {
+                                    pushRoofDet(cx - cs * ux + sn * uz, roofTopY + 5, cz + sn * ux + cs * uz, e, 0.28, 10, 0.28, '#555c64');
+                                }
+                            }
+                        }
+                        roof.matrixAutoUpdate = false; roof.updateMatrix();
+                        roof.userData.bld = b;
+                        roof.userData.isRoof = true;
+                        threeScene.add(roof);
+                        T3.blds.push(roof);
+                    }
+                    if (roofDets.length) {
+                        T3.roofDet = new THREE.InstancedMesh(roofDetGeo, roofDetMat, roofDets.length);
+                        var _rdCol = new THREE.Color();
+                        for (var rdi = 0; rdi < roofDets.length; rdi++) {
+                            T3.roofDet.setMatrixAt(rdi, roofDets[rdi].m);
+                            T3.roofDet.setColorAt(rdi, _rdCol.set(roofDets[rdi].c));
+                        }
+                        T3.roofDet.instanceMatrix.needsUpdate = true;
+                        if (T3.roofDet.instanceColor) T3.roofDet.instanceColor.needsUpdate = true;
+                        T3.roofDet.castShadow = true;
+                        T3.roofDet.receiveShadow = true;
+                        T3.roofDet.frustumCulled = false;
+                        threeScene.add(T3.roofDet);
+                    }
+
+                    var boardTexCache = {};
+                    for (var ci2 = 0; ci2 < billboards.length; ci2++) {
+                        var bb = billboards[ci2];
+                        var key = bb.text + '|' + bb.color;
+                        if (!boardTexCache[key]) boardTexCache[key] = makeBillboardTexture(bb.text, bb.color);
+                        var bmat = new THREE.MeshBasicMaterial({ map: boardTexCache[key], side: THREE.DoubleSide, fog: true });
+                        var bmesh = new THREE.Mesh(new THREE.PlaneGeometry(bb.w, bb.h), bmat);
+                        bmesh.position.set(bb.x, bb.y + bb.h * 0.75, bb.z);
+                        bmesh.userData.billboard = { text: bb.text, color: bb.color };
+                        threeScene.add(bmesh);
+                        T3.boards.push(bmesh);
+                        var post = new THREE.Mesh(new THREE.BoxGeometry(0.5, bb.h * 1.5, 0.5),
+                            new THREE.MeshLambertMaterial({ color: 0x444a52 }));
+                        post.position.set(bb.x, bb.y + bb.h * 0.75, bb.z);
+                        post.matrixAutoUpdate = false; post.updateMatrix();
+                        threeScene.add(post);
+                        T3.boards.push(post);
+                    }
+
+                    var _eqSkin = (typeof career !== 'undefined' && career.equippedSkin) ? skinById(career.equippedSkin) : null;
+                    var _pColor = _eqSkin ? _eqSkin.color : (player.customColor || player.color);
+                    var _pPattern = _eqSkin ? (_eqSkin.pattern === undefined ? null : _eqSkin.pattern) : undefined;
+                    T3.player = buildCarObject(player.carConfig || CAR_PACKS[0], _pColor, SET.plate, true, _pPattern);
+                    var _shCv = document.createElement('canvas'); _shCv.width = _shCv.height = 128;
+                    var _shG = _shCv.getContext('2d');
+                    var _shGrad = _shG.createRadialGradient(64, 64, 3, 64, 64, 63);
+                    _shGrad.addColorStop(0, 'rgba(0,0,0,0.95)');
+                    _shGrad.addColorStop(0.5, 'rgba(0,0,0,0.5)');
+                    _shGrad.addColorStop(1, 'rgba(0,0,0,0)');
+                    _shG.fillStyle = _shGrad; _shG.fillRect(0, 0, 128, 128);
+                    var _shGeo = new THREE.PlaneGeometry(3.6, 6.4); _shGeo.rotateX(-Math.PI / 2);
+                    T3.pshadow = new THREE.Mesh(_shGeo, new THREE.MeshBasicMaterial({
+                        map: new THREE.CanvasTexture(_shCv), color: 0x000000,
+                        transparent: true, opacity: 0.6, depthWrite: false
+                    }));
+                    T3.pshadow.renderOrder = 2;
+                    threeScene.add(T3.pshadow);
+                    T3.player.userData.cfg = player.carConfig || CAR_PACKS[0];
+                    T3.player.userData.pKey = (player.carConfig || CAR_PACKS[0]).name + '|' + (_pColor || '') + '|' + (SET.plate || '') + '|sk:' + (career.equippedSkin || '');
+                    threeScene.add(T3.player);
+                    for (var oi = 0; oi < opponents.length; oi++) {
+                        var oc = buildCarObject(opponents[oi].carConfig || CAR_PACKS[0], opponents[oi].color || '#cccccc');
+                        oc.visible = false;
+                        threeScene.add(oc);
+                        T3.opps.push(oc);
+                    }
+                    _v3 = new THREE.Vector3();
+                    _dummy = new THREE.Object3D();
+                    _col = new THREE.Color();
+                } catch (e) {
+                    if (window.console) console.error('three.js scene build failed:', e);
+                    three3dReady = false;
+                    showWebGLRequired('场景初始化失败: ' + (e && e.message));
+                    return false;
+                }
+
+                try {
+                    var glc = document.getElementById('gl-canvas');
+                    threeRenderer = createSoftRenderer(glc);
+                    threeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                    threeRenderer.setSize(W, H, false);
+                    if (THREE.sRGBEncoding !== undefined) threeRenderer.outputEncoding = THREE.sRGBEncoding;
+                    if (THREE.ACESFilmicToneMapping !== undefined) {
+                        threeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+                        threeRenderer.toneMappingExposure = 1.08;
+                    }
+                    if (THREE.PCFSoftShadowMap !== undefined) {
+                        threeRenderer.shadowMap.enabled = true;
+                        threeRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                    }
+                    try { applyQuality(); } catch (eQ) { if (window.console) console.warn('applyQuality:', eQ); }
+                    try {
+                        drawSkyCanvas(getDayColors());                    } catch (e2) { if (window.console) console.warn('PMREM env skipped:', e2); }
+                    three3dReady = true;
+                    return true;
+                } catch (e) {
+                    if (window.console) console.error('three.js renderer failed:', e);
+                    three3dReady = false;
+                    showWebGLRequired('渲染器创建失败: ' + (e && e.message));
+                    return false;
+                }
+            }
+
+            function makeZoneRing(color, opacity, inner, outer) {
+                var g = new THREE.RingGeometry(inner, outer, 128);
+                g.rotateX(-Math.PI / 2);
+                var m = new THREE.MeshBasicMaterial({
+                    color: color, transparent: true, opacity: opacity,
+                    side: THREE.DoubleSide, depthWrite: false, fog: false
+                });
+                var mesh = new THREE.Mesh(g, m);
+                mesh.renderOrder = 6;
+                return mesh;
+            }
+            function makeZoneWall(color) {
+                var g = new THREE.CylinderGeometry(1, 1, 1, 96, 1, true);
+                var m = new THREE.MeshBasicMaterial({
+                    color: color, transparent: true, opacity: 0.16,
+                    side: THREE.DoubleSide, depthWrite: false, fog: false
+                });
+                var mesh = new THREE.Mesh(g, m);
+                mesh.renderOrder = 5;
+                return mesh;
+            }
+
+            function rebuildTerrain() {
+                var cx = Math.round(camX / T3_STEP) * T3_STEP;
+                var cz = Math.round(camZ / T3_STEP) * T3_STEP;
+                if (cx === tCentX && cz === tCentZ) return;
+                tCentX = cx; tCentZ = cz;
+                var pos = T3.tPos.array, col = T3.tCol.array;
+                var n = T3_SEG + 1;
+                var sx = sunDir.x, sy = sunDir.y, sz = sunDir.z, lm = lightMul;
+                for (var j = 0; j < n; j++) {
+                    var lz = -T3_SIZE / 2 + j * T3_STEP;
+                    for (var i = 0; i < n; i++) {
+                        var lx = -T3_SIZE / 2 + i * T3_STEP;
+                        var wx = cx + lx, wz = cz + lz;
+                        var idx = (j * n + i) * 3;
+                        pos[idx] = lx;
+                        pos[idx + 1] = getTerrainHeight(wx, wz);
+                        pos[idx + 2] = lz;
+                        var dd = 7;
+                        var hx = getTerrainHeight(wx + dd, wz) - getTerrainHeight(wx - dd, wz);
+                        var hz = getTerrainHeight(wx, wz + dd) - getTerrainHeight(wx, wz - dd);
+                        var nx = -hx, ny = 2 * dd, nz = -hz;
+                        var nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+                        var diff = (nx * sx + ny * sy + nz * sz) / nl;
+                        w17Sample(wx, wz, _w17);
+                        var aoK = _w17[0];
+                        if (diff < 0) diff = -diff * 0.35;
+                        else diff *= _w17[1];
+                        var shade = (0.45 * aoK + 0.75 * diff) * lm * 1.22 + 0.15 * aoK;
+                        var hc = getTerrainHeight(wx, wz);
+                        var hb = getTerrainHeight(wx + 48, wz) + getTerrainHeight(wx - 48, wz)
+                               + getTerrainHeight(wx, wz + 48) + getTerrainHeight(wx, wz - 48);
+                        var rk = 1 - (hb - 4 * hc) / 2304 * 30;
+                        if (rk < 0.86) rk = 0.86; else if (rk > 1.14) rk = 1.14;
+                        shade *= rk;
+                        if (shade > 1.38) shade = 1.38;
+                        if (shade < 0.16) shade = 0.16;
+                        var cc = getTerrainColor(wx, wz);
+                        var mo = 1 + (noiseHash(i * 7 + 3, j * 11 + 5) - 0.5) * 0.17;
+                        col[idx] = Math.min(1, (cc[0] / 255) * shade * mo);
+                        col[idx + 1] = Math.min(1, (cc[1] / 255) * shade * mo);
+                        col[idx + 2] = Math.min(1, (cc[2] / 255) * shade * mo);
+                    }
+                }
+                T3.tGeo.attributes.position.needsUpdate = true;
+                T3.tGeo.attributes.color.needsUpdate = true;
+                T3.tGeo.computeVertexNormals();
+                T3.terrain.position.set(cx, 0, cz);
+            }
+
+            function rebuildTrees() {
+                var bx = Math.round(camX / 34) * 34, bz = Math.round(camZ / 34) * 34;
+                if (bx === treeBX && bz === treeBZ) return;
+                treeBX = bx; treeBZ = bz;
+                var counts = [0, 0, 0], trunkN = 0;
+                var dummy = _dummy;
+                var maxD = 980 * 980;
+                for (var i = 0; i < trees.length; i++) {
+                    var t = trees[i];
+                    var dx = wrapDelta(t.x - camX), dz = wrapDelta(t.z - camZ);
+                    if (dx * dx + dz * dz > maxD) continue;
+                    var wx = camX + dx, wz = camZ + dz;
+                    var ty = t.y, hgt = t.height || 6;
+                    var trunkH = hgt * 0.42;
+                    var tw = t.w || 1;
+                    dummy.position.set(wx, ty, wz);
+                    dummy.rotation.set(0, t.seed || 0, 0);
+                    dummy.scale.set(tw * 0.5, trunkH, tw * 0.5);
+                    dummy.updateMatrix();
+                    if (trunkN < LEAF_MAX) {
+                        T3.trunk.setMatrixAt(trunkN, dummy.matrix);
+                        T3.trunk.setColorAt(trunkN, _col.setHex(0x6a5238));
+                        trunkN++;
+                    }
+                    var typ = t.type || 'oak';
+                    var lt = (typ === 'pine' || typ === 'spruce' || typ === 'birch') ? 0 : (typ === 'palm' ? 2 : 1);
+                    if (counts[lt] >= LEAF_MAX) continue;
+                    var crownH = hgt * 0.72;
+                    dummy.position.set(wx, ty + trunkH * 0.9, wz);
+                    dummy.rotation.set(0, (t.seed || 0) * 1.7, 0);
+                    if (lt === 0) dummy.scale.set(tw * 1.5, crownH, tw * 1.5);
+                    else if (lt === 2) dummy.scale.set(tw * 2.1, crownH * 0.5, tw * 2.1);
+                    else dummy.scale.set(tw * 1.9, crownH * 0.9, tw * 1.9);
+                    dummy.updateMatrix();
+                    T3.leaf[lt].setMatrixAt(counts[lt], dummy.matrix);
+                    T3.leaf[lt].setColorAt(counts[lt], _col.set(t.color || '#3f6a34'));
+                    counts[lt]++;
+                }
+                T3.trunk.count = trunkN;
+                T3.trunk.instanceMatrix.needsUpdate = true;
+                if (T3.trunk.instanceColor) T3.trunk.instanceColor.needsUpdate = true;
+                for (var k = 0; k < 3; k++) {
+                    T3.leaf[k].count = counts[k];
+                    T3.leaf[k].instanceMatrix.needsUpdate = true;
+                    if (T3.leaf[k].instanceColor) T3.leaf[k].instanceColor.needsUpdate = true;
+                }
+            }
+
+            var _col = null;
+            function t3Fov() { return 2 * Math.atan(H / (2 * FOCAL)) * 180 / Math.PI; }
+            function applyCamShift() {
+                if (!threeCamera) return;
+                threeCamera.fov = t3Fov();
+                threeCamera.aspect = W / H;
+                threeCamera.updateProjectionMatrix();
+                threeCamera.projectionMatrix.elements[9] -= 0.20;
+                threeCamera.projectionMatrixInverse.copy(threeCamera.projectionMatrix).invert();
+            }
+
+            function updateThree(dt, colors) {
+                threeCamera.position.set(camX, camY, camZ);
+                if (T3.player) {
+                    if (camView === 0) {
+                        var _cdx = T3.player.position.x - camX, _cdz = T3.player.position.z - camZ;
+                        var _chd = Math.sqrt(_cdx * _cdx + _cdz * _cdz) || 9;
+                        threeCamera.lookAt(T3.player.position.x, camY - _chd * 0.21, T3.player.position.z);
+                    } else {
+                        var _fw = 60;
+                        var _lx = camX + Math.sin(player.angle) * _fw;
+                        var _lz = camZ + Math.cos(player.angle) * _fw;
+                        var _ly = camY - (camView === 1 ? 4.2 : 2.6);
+                        threeCamera.lookAt(_lx, _ly, _lz);
+                    }
+                    threeCamera.rotation.x += frameShakeY * 0.0009;
+                    threeCamera.rotation.z += frameShakeX * 0.0009;
+                    T3.player.visible = (camView !== 2);
+                } else {
+                    threeCamera.rotation.set(
+                        frameShakeY * 0.0009,
+                        player.angle + Math.PI,
+                        frameShakeX * 0.0009
+                    );
+                }
+                threeCamera.updateMatrixWorld();
+
+                var si = colors.sunIntensity;
+                T3.amb.intensity = 0.30 + 0.35 * si;
+                T3.hemi.intensity = 0.35 + 0.45 * si;
+                T3.dir.intensity = 0.35 + 0.95 * si;
+                T3.dir.color.set(colors.sunColor);
+                T3.dir.position.set(camX + sunDir.x * 400, camY + sunDir.y * 400 + 120, camZ + sunDir.z * 400);
+                T3.dir.target.position.set(camX, 0, camZ);
+                T3.dir.target.updateMatrixWorld();
+                var fc = parseRGB(colors.skyBot);
+                threeScene.fog.color.setRGB(fc[0] / 255, fc[1] / 255, fc[2] / 255);
+                threeScene.fog.near = Math.max(150, Math.min(240, VIEW_DIST * 0.22));
+                threeScene.fog.far = VIEW_DIST * 0.98;
+
+                T3.skyTick++;
+                if (T3.skyTick % 10 === 0 || T3.skyTick < 3) drawSkyCanvas(colors);
+                T3.sky.position.set(camX, 0, camZ);
+
+                rebuildTerrain();
+                rebuildTrees();
+
+                if (T3.player) {
+                    var cfg = player.carConfig || CAR_PACKS[0];
+                    var pKey = cfg.name + '|' + (player.customColor || cfg.color || '') + '|' + (SET.plate || '');
+                    if (T3.player.userData.cfg !== cfg || T3.player.userData.pKey !== pKey) {
+                        threeScene.remove(T3.player);
+                        T3.player = buildCarObject(cfg, player.customColor || cfg.color, SET.plate, true);
+                        T3.player.userData.cfg = cfg;
+                        T3.player.userData.pKey = pKey;
+                        threeScene.add(T3.player);
+                    }
+                    T3.player.position.set(player.x, player.y + 0.05, player.z);
+                    if (T3.pshadow) {
+                        var _shOn = SET.shadow !== 0 && player.alive;
+                        T3.pshadow.visible = !!_shOn;
+                        if (_shOn) {
+                            T3.pshadow.position.set(player.x, player.y + 0.03, player.z);
+                            T3.pshadow.rotation.y = player.angle;
+                            var _shM = T3.pshadow.material;
+                            _shM.opacity = SET.shadow >= 2 ? 0.62 : 0.4;
+                            var _shS = SET.shadow >= 2 ? 1 : 0.82;
+                            if (_shM._s !== _shS) { _shM._s = _shS; T3.pshadow.scale.set(_shS, 1, _shS); }
+                        }
+                    }
+                    T3.player.rotation.set(player.pitchAngle || 0, player.angle, -(player.rollAngle || 0));
+                    T3.player.visible = player.alive && camView !== 2;
+                }
+
+                for (var i = 0; i < opponents.length; i++) {
+                    var o = opponents[i], m = T3.opps[i];
+                    var oCfg = o.carConfig || CAR_PACKS[0];
+                    if (!m || m.userData.cfg !== oCfg) {
+                        if (m) { threeScene.remove(m); }
+                        m = buildCarObject(oCfg, o.color || '#cccccc');
+                        m.userData.cfg = oCfg;
+                        m.visible = false;
+                        threeScene.add(m);
+                        T3.opps[i] = m;
+                    }
+                    if (!o.alive || o.inH2H) { m.visible = false; continue; }
+                    var dx = wrapDelta(o.x - camX), dz = wrapDelta(o.z - camZ);
+                    var d2 = dx * dx + dz * dz;
+                    if (d2 > 1500 * 1500) { m.visible = false; continue; }
+                    m.visible = true;
+                    m.position.set(camX + dx, o.y, camZ + dz);
+                    m.rotation.set(0, o.angle, 0);
+                }
+                for (var oi2 = opponents.length; oi2 < T3.opps.length; oi2++) T3.opps[oi2].visible = false;
+
+                var ri = 0;
+                remotePlayers.forEach(function(rp) {
+                    while (T3.remotes.length <= ri) {
+                        var nm = buildCarObject(CAR_PACKS[0], '#66ddff');
+                        nm.visible = false; threeScene.add(nm); T3.remotes.push(nm);
+                    }
+                    var mm = T3.remotes[ri]; ri++;
+                    var rcfg = rp.carConfig || CAR_PACKS[0];
+                    var rkey = rcfg.name + '|' + (rp.color || '') + '|' + (rp.plate || '') + '|' + rp.level;
+                    if (mm.userData.rkey !== rkey) {
+                        threeScene.remove(mm);
+                        mm = buildCarObject(rcfg, rp.color || '#66ddff', rp.plate, true);
+                        mm.visible = false; threeScene.add(mm);
+                        mm.userData.rkey = rkey;
+                        T3.remotes[ri - 1] = mm;
+                    }
+                    if (!rp.alive) { mm.visible = false; return; }
+                    var rdx = wrapDelta(rp.x - camX), rdz = wrapDelta(rp.z - camZ);
+                    if (rdx * rdx + rdz * rdz > 1500 * 1500) { mm.visible = false; return; }
+                    mm.visible = true;
+                    mm.position.set(camX + rdx, rp.y, camZ + rdz);
+                    mm.rotation.set(0, rp.angle || 0, 0);
+                });
+                for (var z = ri; z < T3.remotes.length; z++) T3.remotes[z].visible = false;
+
+                for (var d = 0; d < drops.length; d++) {
+                    var dr = drops[d];
+                    var dmesh = T3.drops[d];
+                    if (!dmesh) {
+                        dmesh = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.4, 2.4),
+                            new THREE.MeshPhongMaterial({ color: 0xffcc33, emissive: 0x553300, shininess: 80 }));
+                        dmesh.visible = false;
+                        threeScene.add(dmesh);
+                        T3.drops[d] = dmesh;
+                    }
+                    if (dr.collected) { dmesh.visible = false; continue; }
+                    var ddx = wrapDelta(dr.x - camX), ddz = wrapDelta(dr.z - camZ);
+                    if (ddx * ddx + ddz * ddz > 1400 * 1400) { dmesh.visible = false; continue; }
+                    dmesh.visible = true;
+                    dmesh.position.set(camX + ddx, dr.y + 1.6 + Math.sin(time * 2 + d) * 0.4, camZ + ddz);
+                    dmesh.rotation.y = time * 1.4;
+                }
+                for (var d2b = drops.length; d2b < T3.drops.length; d2b++) T3.drops[d2b].visible = false;
+
+                for (var b2 = 0; b2 < billboards.length; b2++) {
+                    var bb = billboards[b2];
+                    var meshB = T3.boards[b2 * 2];
+                    if (!meshB) continue;
+                    var bdx2 = wrapDelta(bb.x - camX), bdz2 = wrapDelta(bb.z - camZ);
+                    var far = (bdx2 * bdx2 + bdz2 * bdz2) > 1500 * 1500;
+                    meshB.visible = !far;
+                    T3.boards[b2 * 2 + 1].visible = !far;
+                    if (far) continue;
+                    meshB.position.set(camX + bdx2, bb.y + bb.h * 0.75, camZ + bdz2);
+                    meshB.lookAt(camX, meshB.position.y, camZ);
+                    T3.boards[b2 * 2 + 1].position.set(camX + bdx2, bb.y + bb.h * 0.75, camZ + bdz2);
+                }
+
+                for (var k2 = 0; k2 < T3.blds.length; k2 += 2) {
+                    var bm2 = T3.blds[k2];
+                    var bdx3 = wrapDelta(bm2.position.x - camX), bdz3 = wrapDelta(bm2.position.z - camZ);
+                    var vis = (bdx3 * bdx3 + bdz3 * bdz3) < 1500 * 1500;
+                    bm2.visible = vis;
+                    T3.blds[k2 + 1].visible = vis;
+                }
+
+                if (gameMode === 'eliminator' && zone.active) {
+                    var zcx = camX + wrapDelta(zone.cx - camX);
+                    var zcz = camZ + wrapDelta(zone.cz - camZ);
+                    var zy = getTerrainHeight(zcx, zcz);
+                    T3.zoneRing.visible = true;
+                    T3.zoneRing.position.set(zcx, zy + 1.2, zcz);
+                    T3.zoneRing.scale.set(zone.radius, 1, zone.radius);
+                    T3.zoneWall.visible = true;
+                    T3.zoneWall.position.set(zcx, zy + 140, zcz);
+                    T3.zoneWall.scale.set(zone.radius, 280, zone.radius);
+                    var shrink = zone.radius > zone.targetRadius;
+                    T3.zoneWall.material.opacity = shrink ? 0.26 : 0.13;
+                    T3.zoneNext.visible = (zone.targetRadius < zone.radius * 0.999);
+                    if (T3.zoneNext.visible) {
+                        T3.zoneNext.position.set(zcx, zy + 1.6, zcz);
+                        T3.zoneNext.scale.set(zone.targetRadius, 1, zone.targetRadius);
+                    }
+                } else {
+                    T3.zoneRing.visible = false;
+                    T3.zoneWall.visible = false;
+                    T3.zoneNext.visible = false;
+                }
+
+                    threeRenderer.render(threeScene, threeCamera);
+            }
+
+            var fhLoadEl = document.getElementById('fh-load');
+            generateWorldChunked(
+                function(progress) {
+                    if (fhLoadEl) fhLoadEl.textContent = '正在生成开放世界… ' + Math.round(progress * 100) + '%';
+                },
+                function() {
+                    try {
+                        document.getElementById('home-screen').classList.remove('hidden');
+                        refreshHomeStats();
+                        gameActive = false;
+                    } catch (e) { console.error('启动初始化失败:', e); }
+                    requestAnimationFrame(loop);
+                    var steps = [
+                        ['加载地表贴图', function() { if (!texBuilt) { texBuilt = true; buildTerrainTextures(); loadRealTerrainTextures(); preloadPhotoTextures(); } }],
+                        ['种植植被', generateTrees],
+                        ['建造城市', generateBuildings],
+                        ['架设广告牌', generateBillboards],
+                        ['启动3D引擎', function() { try { initThree(); } catch (e) { console.error('3D init failed:', e); showWebGLRequired('初始化异常: ' + (e && e.message)); } refreshPhotoMeshTextures(); }],
+                        ['绘制小地图', buildMinimapBase],
+                        ['', function() { postAssetsReady = true; setTimeout(function() { try { refreshPhotoMeshTextures(); } catch (e) {} }, 2500); }]
+                    ];
+                    var si = 0;
+                    function nextStep() {
+                        if (si >= steps.length) {
+                            if (fhLoadEl) fhLoadEl.classList.add('done');
+                            return;
+                        }
+                        var st = steps[si++];
+                        if (fhLoadEl && st[0]) fhLoadEl.textContent = st[0] + '…';
+                        try { st[1](); } catch (e) { console.error('启动步骤失败:', st[0], e); }
+                        setTimeout(nextStep, 12);
+                    }
+                    setTimeout(nextStep, 12);
+                }
+            );
+        })();
+    </script>
+</body>
+</html>
