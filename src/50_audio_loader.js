@@ -348,6 +348,39 @@
             function generateWorldChunked(onProgress, onDone) {
                 worldGenState.gy = 0;
                 worldGenState.done = false;
+                if (W15h && W15t) {
+                    var idxAsphaltF = TERRAIN_KEYS.indexOf('asphalt');
+                    var cellW = WORLD_SIZE * 2 / GRID_RES;
+                    var sub = cellW * 0.32;
+                    var offs = [-sub, 0, sub];
+                    var votes = new Uint8Array(TERRAIN_KEYS.length);
+                    for (var fy = 0; fy < GRID_RES; fy++) {
+                        var fwy = (fy / GRID_RES - 0.5) * WORLD_SIZE * 2;
+                        for (var fx2 = 0; fx2 < GRID_RES; fx2++) {
+                            var fwx = (fx2 / GRID_RES - 0.5) * WORLD_SIZE * 2;
+                            var fid = fy * GRID_RES + fx2;
+                            votes.fill(0);
+                            for (var oz = 0; oz < 3; oz++) {
+                                for (var ox = 0; ox < 3; ox++) {
+                                    votes[W15t[w15Idx(fwx + offs[ox], fwy + offs[oz])]]++;
+                                }
+                            }
+                            var bestT = 0, bestC = -1;
+                            for (var bv = 0; bv < votes.length; bv++) {
+                                if (votes[bv] > bestC) { bestC = votes[bv]; bestT = bv; }
+                            }
+                            if (votes[idxAsphaltF] >= 2) bestT = idxAsphaltF;
+                            terrainGrid[fid] = bestT;
+                            heightGrid[fid] = getTerrainHeight(fwx, fwy);
+                        }
+                    }
+                    worldGenState.gy = GRID_RES;
+                    worldGenState.done = true;
+                    if (onProgress) onProgress(1);
+                    buildTerrainColorGrid();
+                    onDone();
+                    return;
+                }
                 var rowsPerFrame = 110;
 
                 function step() {

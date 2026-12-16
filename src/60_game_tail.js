@@ -1,10 +1,10 @@
 
-                function w15decode(s, U, w) {
-                    var b = atob(s), n = b.length, i = 0, cnt = 0, t;
+                function w15decode(b, U, w) {
+                    var n = b.length, i = 0, cnt = 0, t;
                     while (i < n) {
-                        t = b.charCodeAt(i++);
+                        t = b[i++];
                         if (t & 128) {
-                            if (t === 255) { cnt += (b.charCodeAt(i) << 16) | (b.charCodeAt(i + 1) << 8) | b.charCodeAt(i + 2); i += 3; }
+                            if (t === 255) { cnt += (b[i] << 16) | (b[i + 1] << 8) | b[i + 2]; i += 3; }
                             else cnt += (t & 127) + 2;
                             i += w;
                         } else { cnt += t + 1; i += (t + 1) * w; }
@@ -12,33 +12,50 @@
                     var u = new U(cnt), j = 0;
                     i = 0;
                     while (i < n) {
-                        t = b.charCodeAt(i++);
+                        t = b[i++];
                         if (t & 128) {
                             var c;
-                            if (t === 255) { c = (b.charCodeAt(i) << 16) | (b.charCodeAt(i + 1) << 8) | b.charCodeAt(i + 2); i += 3; }
+                            if (t === 255) { c = (b[i] << 16) | (b[i + 1] << 8) | b[i + 2]; i += 3; }
                             else c = (t & 127) + 2;
-                            var v = w === 1 ? b.charCodeAt(i) : (b.charCodeAt(i) | (b.charCodeAt(i + 1) << 8));
+                            var v = w === 1 ? b[i] : (b[i] | (b[i + 1] << 8));
                             i += w;
-                            while (c-- > 0) u[j++] = v;
+                            if (c > 32) { u.fill(v, j, j + c); j += c; }
+                            else { while (c-- > 0) u[j++] = v; }
                         } else {
                             var c2 = t + 1;
                             while (c2-- > 0) {
-                                u[j++] = w === 1 ? b.charCodeAt(i) : (b.charCodeAt(i) | (b.charCodeAt(i + 1) << 8));
+                                u[j++] = w === 1 ? b[i] : (b[i] | (b[i + 1] << 8));
                                 i += w;
                             }
                         }
                     }
                     return u;
                 }
-                function w15parse() {
-                    if (W15h) return;
-                    W15h = w15decode(W15_H, Uint16Array, 2); W15t = w15decode(W15_T, Uint8Array, 1); W15r = w15decode(W15_R, Uint16Array, 2);
-                    W15d = w15decode(W15_D, Uint16Array, 2); W15m = w15decode(W15_M, Uint8Array, 1); W15k = w15decode(W15_K, Uint8Array, 1);
-                    W17hz = w15decode(W17_HZ, Uint16Array, 2);
-                    W15_H = W15_T = W15_R = W15_D = W15_M = W15_K = '';
-                    W17_HZ = '';
+                function w15prep(s) {
+                    var bin = atob(s), n = bin.length, u = new Uint8Array(n);
+                    for (var i = 0; i < n; i++) u[i] = bin.charCodeAt(i);
+                    return u;
                 }
-                w15parse();
+                function w15unzip(u) {
+                    return new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer().then(function(ab) { return new Uint8Array(ab); });
+                }
+                var W15_READY = Promise.resolve().then(function() {
+                    if (typeof DecompressionStream === 'undefined') throw 0;
+                    var jobs = [
+                        ['H', W15_H, Uint16Array, 2], ['T', W15_T, Uint8Array, 1], ['D', W15_D, Uint16Array, 2],
+                        ['R', W15_R, Uint16Array, 2], ['M', W15_M, Uint8Array, 1], ['K', W15_K, Uint8Array, 1],
+                        ['Z', W17_HZ, Uint16Array, 2]
+                    ];
+                    return Promise.all(jobs.map(function(j) {
+                        return j[1] ? w15unzip(w15prep(j[1])) : Promise.resolve(null);
+                    })).then(function(res) {
+                        var d = {};
+                        for (var di = 0; di < jobs.length; di++) d[jobs[di][0]] = res[di] ? w15decode(res[di], jobs[di][2], jobs[di][3]) : null;
+                        W15h = d.H; W15t = d.T; W15d = d.D;
+                        W15r = d.R; W15m = d.M; W15k = d.K; W17hz = d.Z;
+                        W15_H = W15_T = W15_D = W15_R = W15_M = W15_K = W17_HZ = '';
+                    });
+                });
                 function w15Idx(x, z) {
                     var fx = (x / (WORLD_SIZE * 2) + 0.5) * W15_N;
                     var fz = (z / (WORLD_SIZE * 2) + 0.5) * W15_N;
@@ -206,7 +223,7 @@
                                 if (sxx < 0 || sxx >= GRID_RES) continue;
                                 var snid = syy * GRID_RES + sxx;
                                 var snt = terrainGrid[snid];
-                                if (snt === TERRAIN_IDX.asphalt || snt === TERRAIN_IDX.water) continue;
+                                if (snt !== stype) continue;
                                 var so = snid * 3;
                                 sr += colorGrid[so] * sww;
                                 sg += colorGrid[so + 1] * sww;
@@ -402,6 +419,34 @@
                         if (trees.length >= TREE_COUNT) break;
                     }
                 }
+                var jAt = 0, jMax = TREE_COUNT * 6;
+                var jTarget = Math.floor(TREE_COUNT * 2);
+                var jCount = 0;
+                while (jCount < jTarget && jAt < jMax) {
+                    jAt++;
+                    var jx = 1200 + Math.random() * (WORLD_SIZE * 0.88 - 1200);
+                    var jz = 1200 + Math.random() * (WORLD_SIZE * 0.88 - 1200);
+                    if (isOnRoad(jx, jz) || isOnMountain(jx, jz)) continue;
+                    var jt = getTerrainType(jx, jz);
+                    if (jt !== 'forest' && jt !== 'grass' && jt !== 'mud' && jt !== 'hill') continue;
+                    var jc = 6 + Math.floor(Math.random() * 9);
+                    for (var jc2 = 0; jc2 < jc; jc2++) {
+                        var jtx = jx + (Math.random() - 0.5) * 64;
+                        var jtz = jz + (Math.random() - 0.5) * 64;
+                        if (isOnRoad(jtx, jtz) || isOnMountain(jtx, jtz)) continue;
+                        var jsp = SPECIES[Math.floor(Math.random() * SPECIES.length)];
+                        trees.push({
+                            x: jtx, z: jtz, y: groundH(jtx, jtz),
+                            height: jsp.hMin + Math.random() * (jsp.hMax - jsp.hMin),
+                            type: jsp.type,
+                            w: jsp.w * (0.8 + Math.random() * 0.45),
+                            seed: Math.random() * 1000,
+                            color: Math.random() < 0.7 ? jsp.color : jsp.color2
+                        });
+                        jCount++;
+                        if (jCount >= jTarget) break;
+                    }
+                }
                 buildTreeGrid();
             }
 
@@ -430,19 +475,64 @@
                     { style: 'house',   color: '#9a948a', roof: '#5a5048', w: [13, 22], d: [11, 18], h: [8, 16],  tex: 'rock_cliff' },
                     { style: 'villa',   color: '#d8d4cc', roof: '#9a9aa2', w: [16, 26], d: [14, 24], h: [10, 18], tex: 'marble_plaza' }
                 ];
-                while (buildings.length < BUILDING_COUNT * 1.6 && attempts < maxAttempts * 2) {
+                var roadPick = 0;
+                while (buildings.length < BUILDING_COUNT * 1.6 && attempts < maxAttempts * 3) {
                     attempts++;
-                    var x = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
-                    var z = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
+                    var x = 0, z = 0, rot = 0, alongRoad = false, placed = false;
+                    if (Math.random() < 0.8) {
+                        for (var rp = 0; rp < 30 && !placed; rp++) {
+                            var rx = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
+                            var rz = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
+                            if (!isOnRoad(rx, rz)) continue;
+                            var hRoad = isOnRoad(rx - 8, rz) && isOnRoad(rx + 8, rz);
+                            var vRoad = !hRoad && isOnRoad(rx, rz - 8) && isOnRoad(rx, rz + 8);
+                            if (!hRoad && !vRoad) continue;
+                            for (var ot = 0; ot < 6 && !placed; ot++) {
+                                var off = 32 + Math.random() * 48;
+                                var sd = Math.random() < 0.5 ? -1 : 1;
+                                var al = (Math.random() - 0.5) * 70;
+                                var px = hRoad ? rx + al : rx + sd * off;
+                                var pz = hRoad ? rz + sd * off : rz + al;
+                                if (isOnRoad(px, pz)) continue;
+                                var dc = Math.sqrt(px * px + pz * pz);
+                                if (dc < WORLD_SIZE * 0.10 || dc > WORLD_SIZE * 0.7) continue;
+                                var ptt = getTerrainType(px, pz);
+                                if (ptt !== 'grass' && ptt !== 'plateau' && ptt !== 'gravel' && ptt !== 'forest') continue;
+                                if (isOnMountain(px, pz)) continue;
+                                var pClose = false;
+                                for (var cb = 0; cb < buildings.length; cb++) {
+                                    var cbx = buildings[cb].x - px, cbz = buildings[cb].z - pz;
+                                    if (cbx * cbx + cbz * cbz < 640) { pClose = true; break; }
+                                }
+                                if (pClose) continue;
+                                x = px; z = pz;
+                                rot = hRoad ? (Math.random() < 0.5 ? 0 : Math.PI)
+                                     : (Math.random() < 0.5 ? Math.PI / 2 : Math.PI * 1.5);
+                                alongRoad = true; placed = true;
+                                roadPick++;
+                            }
+                        }
+                    }
+                    if (!placed) {
+                        for (var rq = 0; rq < 12 && !placed; rq++) {
+                            var x2 = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
+                            var z2 = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
+                            var dc2 = Math.sqrt(x2 * x2 + z2 * z2);
+                            if (dc2 < WORLD_SIZE * 0.10 || dc2 > WORLD_SIZE * 0.7) continue;
+                            if (isOnRoad(x2, z2) || isOnMountain(x2, z2)) continue;
+                            var rtt = getTerrainType(x2, z2);
+                            if (rtt !== 'grass' && rtt !== 'plateau' && rtt !== 'gravel' && rtt !== 'forest') continue;
+                            var rClose = false;
+                            for (var cb2 = 0; cb2 < buildings.length; cb2++) {
+                                var rbx = buildings[cb2].x - x2, rbz = buildings[cb2].z - z2;
+                                if (rbx * rbx + rbz * rbz < 640) { rClose = true; break; }
+                            }
+                            if (rClose) continue;
+                            x = x2; z = z2; rot = Math.random() * Math.PI * 2; placed = true;
+                        }
+                    }
+                    if (!placed) continue;
                     if (buildings.length >= BUILDING_COUNT && !(x < -1200 && z > 1200)) continue;
-                    var distFromCenter = Math.sqrt(x * x + z * z);
-                    if (distFromCenter < WORLD_SIZE * 0.10) continue;
-                    if (distFromCenter > WORLD_SIZE * 0.7) continue;
-                    if (isOnRoad(x, z)) continue;
-                    if (isOnMountain(x, z)) continue;
-                    var terrainType = getTerrainType(x, z);
-                    if (terrainType !== 'grass' && terrainType !== 'plateau' &&
-                        terrainType !== 'gravel' && terrainType !== 'forest') continue;
                     var st = STYLES[Math.floor(Math.random() * STYLES.length)];
                     var jc = (Math.random() - 0.5) * 30;
                     buildings.push({
@@ -456,7 +546,7 @@
                         windowColor: Math.random() < 0.5 ? '#ffaa44' : '#aaccff',
                         floors: 0, windowCols: 0,
                         style: st.style,
-                        rot: Math.random() * Math.PI * 2,
+                        rot: rot,
                         seed: Math.random() * 1000
                     });
                     var b = buildings[buildings.length - 1];
@@ -2803,7 +2893,14 @@
                     var b = buildings[j];
                     var bdx = x - b.x;
                     var bdz = z - b.z;
-                    if (Math.abs(bdx) < b.w / 2 + 2.4 && Math.abs(bdz) < b.d / 2 + 2.4) return true;
+                    if (bdx * bdx + bdz * bdz > 3600) continue;
+                    var bro = b.rot || 0;
+                    if (bro) {
+                        var bc = Math.cos(-bro), bs = Math.sin(-bro);
+                        var rlx = bdx * bc - bdz * bs;
+                        var rlz = bdx * bs + bdz * bc;
+                        if (Math.abs(rlx) < b.w / 2 + 2.4 && Math.abs(rlz) < b.d / 2 + 2.4) return true;
+                    } else if (Math.abs(bdx) < b.w / 2 + 2.4 && Math.abs(bdz) < b.d / 2 + 2.4) return true;
                 }
                 return false;
             }
@@ -2823,8 +2920,12 @@
             function bodyLiftY(x, z, fx, fz, base) {
                 var nH = groundH(x + fx * 2.2, z + fz * 2.2);
                 var bH = groundH(x - fx * 2.2, z - fz * 2.2);
+                var lH = groundH(x - fz * 1.1, z + fx * 1.1);
+                var rH = groundH(x + fz * 1.1, z - fx * 1.1);
                 var m = base > nH ? base : nH;
                 if (bH > m) m = bH;
+                if (lH > m) m = lH;
+                if (rH > m) m = rH;
                 return m - 0.26;
             }
 
@@ -3342,8 +3443,17 @@
                         while (diff > Math.PI) diff -= Math.PI * 2;
                         while (diff < -Math.PI) diff += Math.PI * 2;
                         opp.angle += diff * 0.035;
-                        opp.x += Math.sin(opp.angle) * opp.speed * dt * 1.2;
-                        opp.z += Math.cos(opp.angle) * opp.speed * dt * 1.2;
+                        var nox = opp.x + Math.sin(opp.angle) * opp.speed * dt * 1.2;
+                        var noz = opp.z + Math.cos(opp.angle) * opp.speed * dt * 1.2;
+                        if (checkCollision(nox, noz)) {
+                            opp.angle += (Math.random() - 0.5) * 1.4;
+                            opp.speed *= 0.55;
+                            nox = opp.x + Math.sin(opp.angle) * opp.speed * dt * 0.5;
+                            noz = opp.z + Math.cos(opp.angle) * opp.speed * dt * 0.5;
+                            if (checkCollision(nox, noz)) { nox = opp.x; noz = opp.z; }
+                        }
+                        opp.x = nox;
+                        opp.z = noz;
                         opp.y = groundH(opp.x, opp.z);
                     } else {
                         opp.speed *= 0.95;
@@ -5854,7 +5964,7 @@
             var tCentX = 1e18, tCentZ = 1e18;
             var treeBX = 1e18, treeBZ = 1e18;
             var T3_SIZE = 2600, T3_SEG = 104, T3_STEP = T3_SIZE / T3_SEG;
-            var LEAF_MAX = 1600;
+            var LEAF_MAX = 2400;
 
             function makeGrainTexture() {
                 var c = document.createElement('canvas'); c.width = c.height = 256;
@@ -7671,6 +7781,7 @@
                     trunkGeo.translate(0, 0.5, 0);
                     T3.trunk = new THREE.InstancedMesh(trunkGeo,
                         new THREE.MeshLambertMaterial({ color: 0xffffff }), LEAF_MAX);
+                    T3.trunk.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(LEAF_MAX * 3).fill(1), 3);
                     threeScene.add(T3.trunk);
                     var pineA = new THREE.ConeGeometry(1, 0.5, 7); pineA.translate(0, 0.25, 0);
                     var pineB = new THREE.ConeGeometry(0.74, 0.42, 7); pineB.translate(0, 0.56, 0);
@@ -7689,6 +7800,7 @@
                     for (var li = 0; li < 3; li++) {
                         T3.leaf[li] = new THREE.InstancedMesh(leafGeos[li],
                             new THREE.MeshLambertMaterial({ color: 0xffffff }), LEAF_MAX);
+                        T3.leaf[li].instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(LEAF_MAX * 3).fill(1), 3);
                         threeScene.add(T3.leaf[li]);
                     }
 
@@ -7960,18 +8072,16 @@
                     var ty = t.y, hgt = t.height || 6;
                     var trunkH = hgt * 0.42;
                     var tw = t.w || 1;
+                    var typ = t.type || 'oak';
+                    var lt = (typ === 'pine' || typ === 'spruce' || typ === 'birch') ? 0 : (typ === 'palm' ? 2 : 1);
+                    if (trunkN >= LEAF_MAX || counts[lt] >= LEAF_MAX) continue;
                     dummy.position.set(wx, ty, wz);
                     dummy.rotation.set(0, t.seed || 0, 0);
                     dummy.scale.set(tw * 0.5, trunkH, tw * 0.5);
                     dummy.updateMatrix();
-                    if (trunkN < LEAF_MAX) {
-                        T3.trunk.setMatrixAt(trunkN, dummy.matrix);
-                        T3.trunk.setColorAt(trunkN, _col.setHex(0x6a5238));
-                        trunkN++;
-                    }
-                    var typ = t.type || 'oak';
-                    var lt = (typ === 'pine' || typ === 'spruce' || typ === 'birch') ? 0 : (typ === 'palm' ? 2 : 1);
-                    if (counts[lt] >= LEAF_MAX) continue;
+                    T3.trunk.setMatrixAt(trunkN, dummy.matrix);
+                    T3.trunk.setColorAt(trunkN, _col.setHex(0x6a5238));
+                    trunkN++;
                     var crownH = hgt * 0.72;
                     dummy.position.set(wx, ty + trunkH * 0.9, wz);
                     dummy.rotation.set(0, (t.seed || 0) * 1.7, 0);
@@ -8235,6 +8345,8 @@
             }
 
             var fhLoadEl = document.getElementById('fh-load');
+            if (fhLoadEl) fhLoadEl.textContent = '解压地形数据…';
+            W15_READY.then(function() {
             generateWorldChunked(
                 function(progress) {
                     if (fhLoadEl) fhLoadEl.textContent = '正在生成开放世界… ' + Math.round(progress * 100) + '%';
@@ -8245,7 +8357,6 @@
                         refreshHomeStats();
                         gameActive = false;
                     } catch (e) { console.error('启动初始化失败:', e); }
-                    requestAnimationFrame(loop);
                     var steps = [
                         ['加载地表贴图', function() { if (!texBuilt) { texBuilt = true; buildTerrainTextures(); loadRealTerrainTextures(); preloadPhotoTextures(); } }],
                         ['种植植被', generateTrees],
@@ -8253,7 +8364,24 @@
                         ['架设广告牌', generateBillboards],
                         ['启动3D引擎', function() { try { initThree(); } catch (e) { console.error('3D init failed:', e); showWebGLRequired('初始化异常: ' + (e && e.message)); } refreshPhotoMeshTextures(); }],
                         ['绘制小地图', buildMinimapBase],
-                        ['', function() { postAssetsReady = true; setTimeout(function() { try { refreshPhotoMeshTextures(); } catch (e) {} }, 2500); }]
+                        ['', function() {
+                            if (!three3dReady) {
+                                try { initThree(); } catch (e) { console.error('3D retry failed:', e); }
+                            }
+                            postAssetsReady = true;
+                            requestAnimationFrame(loop);
+                            if (window.__AUDIO_EXT) {
+                                var loadAudioExt = function() {
+                                    var sc = document.createElement('script');
+                                    sc.src = 'audio.js';
+                                    sc.onload = function() { bgmWant = null; };
+                                    document.head.appendChild(sc);
+                                };
+                                if (window.requestIdleCallback) requestIdleCallback(loadAudioExt, { timeout: 2000 });
+                                else setTimeout(loadAudioExt, 400);
+                            }
+                            setTimeout(function() { try { refreshPhotoMeshTextures(); } catch (e) {} }, 2500);
+                        }]
                     ];
                     var si = 0;
                     function nextStep() {
@@ -8269,6 +8397,9 @@
                     setTimeout(nextStep, 12);
                 }
             );
+            }, function() {
+                if (fhLoadEl) fhLoadEl.textContent = '浏览器过旧，请升级 Chrome / Edge 后重试';
+            });
         })();
     </script>
 </body>

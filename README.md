@@ -34,7 +34,7 @@ python3 build.py
 
 ```
 淘汰之王-github/
-├── 淘汰之王.html          # 构建产物，单文件成品，可直接游玩（52 MB）
+├── 淘汰之王.html          # 构建产物，单文件成品，可直接游玩（41 MB）
 ├── build.py               # 合并 src/ + assets/ 并做 MD5 校验
 ├── MANIFEST.txt           # 分片顺序清单（与 build.py 中的 SEGMENTS 一致）
 ├── src/                   # 全部源码，按拼接顺序编号
@@ -48,7 +48,7 @@ python3 build.py
 └── assets/                # 内嵌素材，构建时逐字节拼回
     ├── textures*.b64      # 63 张 webp 贴图（base64）
     ├── bgm*.b64 / sfx*.b64# 背景音乐与音效（MP3 base64）
-    └── w15_*.b64 / w17_*.b64  # 地形高度、群系、道路、细节数据（RLE base64）
+    └── w15_*.b64 / w17_*.b64  # 地形高度、群系、道路、细节数据（RLE + gzip base64）
 ```
 
 `src/` 里只有 1.27 MB 代码，改玩法、调画质只需要动这几个文件；`assets/` 是逐字节原样的素材，保证构建结果与成品零差异。
@@ -58,7 +58,7 @@ python3 build.py
 - **自研软件光栅器**：不依赖 WebGL，`Uint32Array` 像素缓冲 + 扫描线三角形光栅化 + 重心坐标裁剪 + 逐像素透视校正纹理与雾效，任何环境都能跑。
 - **自适应分辨率**：按帧率动态调节渲染倍率（`PERF_MIN` ~ `PERF_MAX`），掉帧时自动降采样保流畅，机器强则自动拉高清晰度。
 - **MIP 纹理链**：按屏幕像素密度逐级降采样，远距离不闪烁、近距离不糊。
-- **体积优化**：音频 MP3 128k、贴图 webp ≤1024、地形数据 RLE 编码，整包从 199 MB 压到 52 MB，仍低于 GitHub 单文件 100 MB 上限。
+- **体积优化**：音频 MP3 128k、贴图 webp ≤1024、地形数据 RLE + gzip 编码，整包从 199 MB 压到 41 MB，仍低于 GitHub 单文件 100 MB 上限；`python3 build.py --update --web` 另出部署分包（主页面 17 MB，音频外置按需加载）。
 
 ## 依赖与致谢
 
@@ -69,6 +69,6 @@ python3 build.py
 
 ```bash
 python3 build.py
-# 合并完成：52.31 MB，MD5 = f778f853da577b8c352799f3a7c87866
+# 合并完成：41.46 MB，MD5 = b9ae49043d2aef4bc7f8c1829c70e171
 # 校验通过 ✓ 已生成 淘汰之王.html（可直接双击游玩）
 ```
