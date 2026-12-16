@@ -211,7 +211,7 @@
                 VIEW_DIST = Math.round(1100 * SET.viewDist);
             }
 
-            var PERF_MIN = 0.62, PERF_MAX = 1.45;
+            var PERF_MIN = 0.85, PERF_MAX = 1.6;
             var PERF = { fps: 60, steps: 0, cool: 0, winT: 0, winN: 0, last: 0, applied: 1,
                          lock: 0, probeAt: 0, probeAge: 0, lastGood: 1 };
             var fpsEl = null, onlineFpsEl = null;
@@ -250,17 +250,17 @@
                 if (PERF.cool > 0) { PERF.cool--; return; }
                 if (PERF.probeAge > 0) PERF.probeAge--; else PERF.probeAt = 0;
                 var s = perfScale;
-                if (PERF.fps < 45) {
+                if (PERF.fps < 40) {
                     if (PERF.probeAt && s >= PERF.probeAt - 1e-6) {
                         s = PERF.lastGood;
                         PERF.probeAt = 0; PERF.lock = 40; PERF.steps = 0;
                     } else {
-                        s = Math.max(PERF_MIN, s * 0.85); PERF.steps = 0;
+                        s = Math.max(PERF_MIN, s * 0.88); PERF.steps = 0;
                     }
                 }
-                else if (PERF.fps > 62) { if (++PERF.steps >= 2) { s = Math.min(PERF_MAX, s * 1.10); PERF.steps = 0; } }
+                else if (PERF.fps > 58) { if (++PERF.steps >= 2) { s = Math.min(PERF_MAX, s * 1.10); PERF.steps = 0; } }
                 else if (PERF.lock > 0) { PERF.lock--; PERF.steps = 0; }
-                else if (PERF.fps >= 52) {
+                else if (PERF.fps >= 48) {
                     if (++PERF.steps >= 3) {
                         PERF.lastGood = s;
                         s = Math.min(PERF_MAX, s * 1.12);

@@ -405,8 +405,8 @@
                     if (!s1 || s1.dist > VIEW_DIST) continue;
                     var s2 = worldToScreen(m.x + hx, m.z + hz, gy);
                     if (!s2) continue;
-                    ctx.globalAlpha = a * 0.40;
-                    ctx.lineWidth = Math.max(0.9, s1.scale * 0.34);
+                    ctx.globalAlpha = a * 0.3;
+                    ctx.lineWidth = Math.max(0.9, s1.scale * 0.3);
                     ctx.beginPath();
                     ctx.moveTo(s1.x, s1.y);
                     ctx.lineTo(s2.x, s2.y);

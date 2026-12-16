@@ -189,6 +189,39 @@
                     colorGrid[o + 1] = Math.max(0, Math.min(255, colorGrid[o + 1] + nv));
                     colorGrid[o + 2] = Math.max(0, Math.min(255, colorGrid[o + 2] + nv * 0.9));
                 }
+                var smoothGrid = new Uint8Array(colorGrid);
+                var wts = [1, 2, 1, 2, 4, 2, 1, 2, 1];
+                for (var sy = 0; sy < GRID_RES; sy++) {
+                    for (var sx = 0; sx < GRID_RES; sx++) {
+                        var sid = sy * GRID_RES + sx;
+                        var stype = terrainGrid[sid];
+                        if (stype === TERRAIN_IDX.asphalt || stype === TERRAIN_IDX.water) continue;
+                        var sr = 0, sg = 0, sb = 0, sw = 0, wi = 0;
+                        for (var sdy = -1; sdy <= 1; sdy++) {
+                            var syy = sy + sdy;
+                            if (syy < 0 || syy >= GRID_RES) { wi += 3; continue; }
+                            for (var sdx = -1; sdx <= 1; sdx++) {
+                                var sxx = sx + sdx;
+                                var sww = wts[wi++];
+                                if (sxx < 0 || sxx >= GRID_RES) continue;
+                                var snid = syy * GRID_RES + sxx;
+                                var snt = terrainGrid[snid];
+                                if (snt === TERRAIN_IDX.asphalt || snt === TERRAIN_IDX.water) continue;
+                                var so = snid * 3;
+                                sr += colorGrid[so] * sww;
+                                sg += colorGrid[so + 1] * sww;
+                                sb += colorGrid[so + 2] * sww;
+                                sw += sww;
+                            }
+                        }
+                        if (!sw) continue;
+                        var sdo = sid * 3;
+                        smoothGrid[sdo] = sr / sw;
+                        smoothGrid[sdo + 1] = sg / sw;
+                        smoothGrid[sdo + 2] = sb / sw;
+                    }
+                }
+                colorGrid = smoothGrid;
             }
             function getTerrainColor(x, z) {
                 if (!colorGrid) return parseRGB(TERRAIN[getTerrainType(x, z)].color);
@@ -327,6 +360,11 @@
                     { type: 'birch',  color: '#5a7a3a', color2: '#7a9a4a', hMin: 13, hMax: 26, w: 0.5 },
                     { type: 'bush',   color: '#2a4a26', color2: '#3a5f30', hMin: 4,  hMax: 8,  w: 1.2 }
                 ];
+                var DESERT_SPECIES = [
+                    { type: 'bush', color: '#6e6a3c', color2: '#7f7442', hMin: 3, hMax: 6, w: 1.0 },
+                    { type: 'bush', color: '#7a6a4a', color2: '#8a7a52', hMin: 2.5, hMax: 5, w: 1.15 },
+                    { type: 'palm', color: '#4a6a3a', color2: '#5a7a42', hMin: 9, hMax: 16, w: 0.55 }
+                ];
                 while (trees.length < TREE_COUNT && attempts < maxAttempts) {
                     attempts++;
                     var x = (Math.random() - 0.5) * WORLD_SIZE * 1.8;
@@ -336,18 +374,23 @@
                     if (isOnRoad(x, z)) continue;
                     if (isOnMountain(x, z)) continue;
                     var terrainType = getTerrainType(x, z);
+                    var desert = (terrainType === 'sand' || terrainType === 'dirt');
                     var allowed = (terrainType === 'forest' || terrainType === 'grass' ||
                                    terrainType === 'hill' || terrainType === 'mud' ||
-                                   terrainType === 'plateau');
+                                   terrainType === 'plateau' || desert);
                     if (!allowed) continue;
-                    if (terrainType !== 'forest' && Math.random() < 0.45) continue;
-                    var clusterSize = terrainType === 'forest'
+                    if (desert) {
+                        if (Math.random() < 0.92) continue;
+                    } else if (terrainType !== 'forest' && Math.random() < 0.45) continue;
+                    var clusterSize = desert ? 1
+                        : terrainType === 'forest'
                         ? 3 + Math.floor(Math.random() * 5)
                         : 1 + Math.floor(Math.random() * 3);
                     for (var c = 0; c < clusterSize; c++) {
                         var tx = x + (Math.random() - 0.5) * 46;
                         var tz = z + (Math.random() - 0.5) * 46;
-                        var sp = SPECIES[Math.floor(Math.random() * SPECIES.length)];
+                        var spPool = desert ? DESERT_SPECIES : SPECIES;
+                        var sp = spPool[Math.floor(Math.random() * spPool.length)];
                         trees.push({
                             x: tx, z: tz, y: groundH(tx, tz),
                             height: sp.hMin + Math.random() * (sp.hMax - sp.hMin),
@@ -359,6 +402,7 @@
                         if (trees.length >= TREE_COUNT) break;
                     }
                 }
+                buildTreeGrid();
             }
 
             function generateBuildings() {
@@ -1246,6 +1290,8 @@
             var LEVEL_TOTAL = 100;
             var levelGoal = null;
             var pendingLevel = null;
+            var pendingResume = null;
+            var lastMissionSave = 0;
             var lastLevelRetry = null;
             var LEVEL_TYPES = ['sprint', 'time', 'drift', 'speed'];
             var LEVEL_TYPE_NAMES = { sprint: '航点冲刺', time: '限时穿越', drift: '漂移大师', speed: '极速挑战' };
@@ -1259,7 +1305,7 @@
                 if (type === 'sprint') { cfg.wps = 5 + tier * 2; cfg.time = 80 + tier * 15 + (n % 5) * 6; }
                 else if (type === 'time') { cfg.wps = 8 + tier * 3; cfg.time = 85 + tier * 12; }
                 else if (type === 'drift') { cfg.need = 350 + n * 28; cfg.time = 150; }
-                else { cfg.need = 130 + tier * 28; cfg.time = 120; }
+                else { cfg.need = 108 + tier * 20; cfg.time = 150; }
                 return cfg;
             }
 
@@ -1284,6 +1330,12 @@
                     wps: null, lastDrift: 0 };
                 if (cfg.wps) g.wps = buildWaypoints(cfg.wps, cfg.straight);
                 levelGoal = g;
+                if (pendingResume) {
+                    g.have = pendingResume.have || 0;
+                    if (pendingResume.timeLeft) g.timeLeft = pendingResume.timeLeft;
+                    pendingResume = null;
+                }
+                saveMission();
                 applyLevel(Math.min(15, Math.max(1, 1 + Math.floor((cfg.id || 10) / 7))), 0);
                 var chip = document.getElementById('level-chip');
                 if (chip) {
@@ -1336,6 +1388,11 @@
                     if (g.timeLeft <= 0) return finishLevel(false, '时间到 · 极速 ' + Math.round(g.have) + '/' + g.need + ' km/h');
                     setLevelHud('极速 ' + Math.round(g.have) + '/' + g.need + ' · ' + Math.max(0, Math.ceil(g.timeLeft)) + 's');
                 }
+                var _mnow = performance.now();
+                if (_mnow - lastMissionSave > 2000) {
+                    lastMissionSave = _mnow;
+                    saveMission();
+                }
             }
 
             function finishLevel(win, reason) {
@@ -1354,9 +1411,20 @@
                     addCareerXp(25 + Math.min(60, Math.floor((g.n || 10) / 2)));
                     saveCareer();
                     refreshHomeStats();
+                    clearMission();
                     showMsg('🏁 关卡通过！+' + reward + ' CR', 5000);
                     playSfx('victory', 0.9);
                 } else {
+                    if (g.n > 0) {
+                        try {
+                            localStorage.setItem('fh_mission', JSON.stringify({
+                                n: g.n,
+                                have: Math.round(g.have),
+                                timeLeft: Math.max(1, Math.round(g.timeLeft || 0))
+                            }));
+                        } catch (e) {}
+                        updateResumeBtn();
+                    }
                     showMsg('❌ 挑战失败：' + (reason || ''), 4000);
                     playSfx('defeat', 0.8);
                 }
@@ -1389,11 +1457,51 @@
                 if (t === 'sprint') { cfg.wps = 6; cfg.time = type === 'drag' ? 70 : 95; }
                 else if (t === 'time') { cfg.wps = 8; cfg.time = 100; }
                 else if (t === 'drift') { cfg.need = 900; cfg.time = 180; }
-                else { cfg.need = 170; cfg.time = 150; }
+                else { cfg.need = 145; cfg.time = 180; }
                 pendingLevel = cfg;
                 closeHomePanels();
                 startGame('level');
             }
+
+            function loadMission() {
+                try { return JSON.parse(localStorage.getItem('fh_mission') || 'null'); } catch (e) { return null; }
+            }
+            function saveMission() {
+                try {
+                    if (levelGoal && levelGoal.n > 0) {
+                        localStorage.setItem('fh_mission', JSON.stringify({
+                            n: levelGoal.n,
+                            have: Math.round(levelGoal.have),
+                            timeLeft: Math.max(1, Math.round(levelGoal.timeLeft || 0))
+                        }));
+                        updateResumeBtn();
+                    }
+                } catch (e) {}
+            }
+            function clearMission() {
+                try { localStorage.removeItem('fh_mission'); } catch (e) {}
+                updateResumeBtn();
+            }
+            function updateResumeBtn() {
+                var el = document.getElementById('menu-resume');
+                if (!el) return;
+                var m = loadMission();
+                if (m && m.n >= 1) {
+                    el.style.display = '';
+                    var sub = el.querySelector('.btn-sub');
+                    if (sub) sub.textContent = '第' + m.n + '关 · 进度 ' + (m.have || 0) + ' · 断点续关';
+                } else {
+                    el.style.display = 'none';
+                }
+            }
+            updateResumeBtn();
+            window.addEventListener('pagehide', function() { saveMission(); });
+            document.getElementById('menu-resume').addEventListener('click', function() {
+                var m = loadMission();
+                if (!m || !m.n) return;
+                pendingResume = { have: m.have || 0, timeLeft: m.timeLeft || 60 };
+                startLevel(m.n);
+            });
 
             function closeHomePanels() {
                 var ids = ['level-panel', 'shop-panel', 'lottery-panel', 'level-result'];
@@ -1842,7 +1950,7 @@
                     if (W15m[_mi] > 72 && (terrainType === 'grass' || terrainType === 'dirt')) terrainType = 'mud';
                     else if (W15r && W15r[_mi] < 165 && terrainType !== 'water' && terrainType !== 'snow') terrainType = 'water';
                 }
-                var count = Math.floor(2 + intensity * 5);
+                var count = Math.floor(3 + intensity * 7);
                 var colors = {
                     mud: ['rgba(96,74,48,', 'rgba(78,60,38,'],
                     dirt: ['rgba(140,110,70,', 'rgba(120,90,50,'],
@@ -1908,9 +2016,9 @@
                         vy: 0.05 + Math.random() * 0.13 * (1 + intensity),
                         vz: (Math.random() - 0.5) * 0.22 * (1 + intensity),
                         life: 1.0,
-                        decay: 0.013 + Math.random() * 0.016,
-                        size: 1.8 + Math.random() * 3 + intensity * 2,
-                        grow: 1.5 + Math.random() * 1.6,
+                        decay: 0.010 + Math.random() * 0.012,
+                        size: 2.2 + Math.random() * 4 + intensity * 2.5,
+                        grow: 1.8 + Math.random() * 2,
                         kind: 'dust',
                         color: c[Math.floor(Math.random() * c.length)]
                     });
@@ -1976,6 +2084,8 @@
                 }
                 if (modeEl) modeEl.style.display = onlineConnected ? 'flex' : 'none';
                 if (rowEl) rowEl.style.display = isHost ? 'flex' : 'none';
+                var duelRow = document.getElementById('duel-row');
+                if (duelRow) duelRow.style.display = (onlineConnected && remotePlayers.size >= 1) ? 'flex' : 'none';
                 if (waitEl) waitEl.style.display = (!isHost && onlineConnected) ? 'block' : 'none';
                 if (fpsEl2) fpsEl2.style.display = (!isHost && onlineConnected) ? 'block' : 'none';
                 document.getElementById('create-room-btn').disabled = onlineConnected;
@@ -2125,6 +2235,23 @@
                         if (remotePlayers.has(data.peerId)) remotePlayers.get(data.peerId).alive = false;
                         if (isHost && fromConn) relayToOthers(data, fromConn);
                         break;
+                    case 'duel':
+                        if (typeof data.x !== 'number' || typeof data.z !== 'number') break;
+                        if (duel.active) break;
+                        beginDuel(data.x, data.z, data.name || '对手');
+                        logOnline('⚔️ 收到单挑邀请，比拼开始！');
+                        if (isHost && fromConn) relayToOthers(data, fromConn);
+                        break;
+                    case 'duelState':
+                        if (duel.active && typeof data.prog === 'number' && !duel.finished) {
+                            duel.oppProg = Math.max(0, Math.min(100, data.prog));
+                        }
+                        if (isHost && fromConn) relayToOthers(data, fromConn);
+                        break;
+                    case 'duelEnd':
+                        if (duel.active && !duel.finished) endDuelLocal(false, data.name || '对手');
+                        if (isHost && fromConn) relayToOthers(data, fromConn);
+                        break;
                     case 'start':
                         if (isHost || typeof data.mode !== 'string') break;
                         var smode = data.mode === 'freeroam' ? 'freeroam' : 'eliminator';
@@ -2269,6 +2396,10 @@
                 hostConnection = null;
                 onlineConnected = false;
                 myRoomId = '';
+                duel.active = false;
+                duel.finished = false;
+                var _dbar = document.getElementById('h2h-bar');
+                if (_dbar) _dbar.classList.remove('active');
                 updateOnlineUI();
             }
 
@@ -2299,6 +2430,90 @@
                     level: player.level
                 });
             }
+
+            var duel = { active: false, finished: false, tx: 0, tz: 0, startDist: 1, oppProg: 0, oppName: '' };
+            var lastDuelSync = 0;
+
+            function beginDuel(tx, tz, oppName) {
+                duel.active = true;
+                duel.finished = false;
+                duel.tx = tx;
+                duel.tz = tz;
+                duel.oppName = oppName || '对手';
+                duel.oppProg = 0;
+                var ddx = wrapDelta(tx - player.x), ddz = wrapDelta(tz - player.z);
+                duel.startDist = Math.max(1, Math.sqrt(ddx * ddx + ddz * ddz));
+                var bar = document.getElementById('h2h-bar');
+                if (bar) {
+                    bar.classList.add('active');
+                    document.getElementById('h2h-opp-name').textContent = duel.oppName;
+                    document.getElementById('h2h-player-fill').style.width = '0%';
+                    document.getElementById('h2h-opp-fill').style.width = '0%';
+                    document.getElementById('h2h-player-dist').textContent = Math.round(duel.startDist) + 'm';
+                    document.getElementById('h2h-opp-dist').textContent = Math.round(duel.startDist) + 'm';
+                }
+                showMsg('⚔️ 单挑开始！先到终点者胜', 2500);
+                playSfx('go', 0.8);
+                onlineModal.classList.remove('open');
+            }
+
+            function endDuelLocal(win, oppFirst) {
+                duel.active = false;
+                duel.finished = true;
+                var bar = document.getElementById('h2h-bar');
+                if (bar) bar.classList.remove('active');
+                if (win) {
+                    career.credits += 300;
+                    addCareerXp(20);
+                    saveCareer();
+                    showMsg('🏆 单挑获胜！+300 CR', 4000);
+                    playSfx('victory', 0.9);
+                    broadcastToPeers({ type: 'duelEnd', peerId: myPeerId, name: player.plate || '对手' });
+                } else {
+                    showMsg('💔 单挑落败：' + (oppFirst || '对手') + ' 先到达终点', 4000);
+                    playSfx('defeat', 0.8);
+                }
+            }
+
+            function updateDuel(dt) {
+                if (!duel.active || duel.finished || !onlineConnected) return;
+                var ddx = wrapDelta(duel.tx - player.x), ddz = wrapDelta(duel.tz - player.z);
+                var d = Math.sqrt(ddx * ddx + ddz * ddz);
+                var prog = Math.max(0, Math.min(100, (1 - d / duel.startDist) * 100));
+                var pf = document.getElementById('h2h-player-fill');
+                var of = document.getElementById('h2h-opp-fill');
+                var pd = document.getElementById('h2h-player-dist');
+                var od = document.getElementById('h2h-opp-dist');
+                if (pf) pf.style.width = prog.toFixed(1) + '%';
+                if (of) of.style.width = duel.oppProg.toFixed(1) + '%';
+                if (pd) pd.textContent = Math.round(d) + 'm';
+                if (od) od.textContent = Math.round(Math.max(0, (1 - duel.oppProg / 100) * duel.startDist)) + 'm';
+                var now = performance.now();
+                if (now - lastDuelSync > 500) {
+                    lastDuelSync = now;
+                    broadcastToPeers({ type: 'duelState', peerId: myPeerId, prog: prog });
+                }
+                if (d < 65) endDuelLocal(true);
+            }
+
+            document.getElementById('duel-btn').addEventListener('click', function() {
+                if (!onlineConnected || remotePlayers.size < 1) {
+                    logOnline('单挑需要至少 1 名对手加入房间');
+                    return;
+                }
+                var rp = null;
+                remotePlayers.forEach(function(v) { if (!rp) rp = v; });
+                if (!rp) return;
+                var mdx = wrapDelta(rp.x - player.x), mdz = wrapDelta(rp.z - player.z);
+                var midx = player.x + mdx * 0.5, midz = player.z + mdz * 0.5;
+                var baseAng = Math.atan2(mdx, mdz);
+                var side = Math.random() < 0.5 ? 1 : -1;
+                var tx = midx + Math.sin(baseAng + side * Math.PI / 2) * 420;
+                var tz = midz + Math.cos(baseAng + side * Math.PI / 2) * 420;
+                broadcastToPeers({ type: 'duel', peerId: myPeerId, x: tx, z: tz, name: player.plate || '我' });
+                beginDuel(tx, tz, rp.plate || rp.name || '对手');
+                logOnline('⚔️ 已发出单挑，先到终点者胜');
+            });
 
             var LOBBY_SLOTS = 12;
             var lobbyPeer = null;
@@ -2559,18 +2774,36 @@
                 };
             })();
 
-            function checkCollision(x, z) {
+            var treeGridMap = null;
+            var TREE_GRID_CELL = 16;
+            function buildTreeGrid() {
+                treeGridMap = {};
                 for (var i = 0; i < trees.length; i++) {
                     var t = trees[i];
-                    var dx = x - t.x;
-                    var dz = z - t.z;
-                    if (dx * dx + dz * dz < 4) return true;
+                    var k = Math.floor(t.x / TREE_GRID_CELL) + '|' + Math.floor(t.z / TREE_GRID_CELL);
+                    if (!treeGridMap[k]) treeGridMap[k] = [];
+                    treeGridMap[k].push(t);
+                }
+            }
+            function checkCollision(x, z) {
+                var cx = Math.floor(x / TREE_GRID_CELL), cz = Math.floor(z / TREE_GRID_CELL);
+                for (var gx = cx - 1; gx <= cx + 1; gx++) {
+                    for (var gz = cz - 1; gz <= cz + 1; gz++) {
+                        var arr = treeGridMap ? treeGridMap[gx + '|' + gz] : null;
+                        if (!arr) continue;
+                        for (var a = 0; a < arr.length; a++) {
+                            var t = arr[a];
+                            var dx = x - t.x;
+                            var dz = z - t.z;
+                            if (dx * dx + dz * dz < 7.4) return true;
+                        }
+                    }
                 }
                 for (var j = 0; j < buildings.length; j++) {
                     var b = buildings[j];
                     var bdx = x - b.x;
                     var bdz = z - b.z;
-                    if (Math.abs(bdx) < b.w / 2 + 1 && Math.abs(bdz) < b.d / 2 + 1) return true;
+                    if (Math.abs(bdx) < b.w / 2 + 2.4 && Math.abs(bdz) < b.d / 2 + 2.4) return true;
                 }
                 return false;
             }
@@ -2578,13 +2811,21 @@
             function checkSweep(x0, z0, x1, z1) {
                 var dx = x1 - x0, dz = z1 - z0;
                 var dist = Math.sqrt(dx * dx + dz * dz);
-                var steps = dist > 1 ? Math.ceil(dist / 1.2) : 1;
-                if (steps > 24) steps = 24;
+                var steps = dist > 1 ? Math.ceil(dist / 1.0) : 1;
+                if (steps > 64) steps = 64;
                 for (var i = 1; i <= steps; i++) {
                     var t = i / steps;
                     if (checkCollision(x0 + dx * t, z0 + dz * t)) return true;
                 }
                 return false;
+            }
+
+            function bodyLiftY(x, z, fx, fz, base) {
+                var nH = groundH(x + fx * 2.2, z + fz * 2.2);
+                var bH = groundH(x - fx * 2.2, z - fz * 2.2);
+                var m = base > nH ? base : nH;
+                if (bH > m) m = bH;
+                return m - 0.26;
             }
 
             function updatePlayerMovement(dt) {
@@ -2648,7 +2889,7 @@
 
                     if (player.y <= groundY) {
                         var impactVel = Math.abs(player.vy);
-                        player.y = groundY;
+                        player.y = Math.max(groundY, bodyLiftY(player.x, player.z, fx, fz, groundY));
                         player.airborne = false;
 
                         if (impactVel > 5) {
@@ -2795,7 +3036,10 @@
                     var hB = groundH(player.x - fx * wb, player.z - fz * wb);
                     var hL = groundH(player.x - fz * tw, player.z + fx * tw);
                     var hR = groundH(player.x + fz * tw, player.z - fx * tw);
-                    player.y = (hF + hB + hL + hR) * 0.25;
+                    var bodyY = (hF + hB + hL + hR) * 0.25;
+                    var liftY = bodyLiftY(player.x, player.z, fx, fz, h);
+                    if (bodyY < liftY) bodyY = liftY;
+                    player.y = bodyY;
                     var pitchTarget = Math.atan2(hF - hB, wb * 2);
                     var rollTarget = Math.atan2(hR - hL, tw * 2) * 0.8;
                     if (Math.abs(player.speed) > 10) {
@@ -2941,6 +3185,26 @@
                 for (var i = 0; i < opponents.length; i++) {
                     var opp = opponents[i];
                     if (!opp.alive || opp.inH2H) continue;
+
+                    var cpdx = wrapDelta(opp.x - player.x), cpdz = wrapDelta(opp.z - player.z);
+                    var cpd2 = cpdx * cpdx + cpdz * cpdz;
+                    if (player.alive && cpd2 < 21.16) {
+                        var cpd = Math.sqrt(cpd2) || 0.01;
+                        var cpush = (4.6 - cpd) * 0.5;
+                        if (cpush > 0) {
+                            var cnx = cpdx / cpd, cnz = cpdz / cpd;
+                            player.x += cnx * cpush;
+                            player.z += cnz * cpush;
+                            opp.x -= cnx * cpush;
+                            opp.z -= cnz * cpush;
+                            opp.y = groundH(opp.x, opp.z);
+                            if (cpd < 3.0) {
+                                player.speed *= 0.97;
+                                opp.speed *= 0.97;
+                                if (cpd < 1.6) spawnParticles((player.x + opp.x) * 0.5, (player.z + opp.z) * 0.5, player.y, 'asphalt', 0.6, 'spark');
+                            }
+                        }
+                    }
 
                     if (gameMode === 'freeroam') {
                         var farDx = wrapDelta(opp.x - player.x), farDz = wrapDelta(opp.z - player.z);
@@ -3766,6 +4030,10 @@
                     var s4 = worldToScreen(h2h.tx, h2h.tz);
                     if (s4 && s4.dist < VIEW_DIST) drawTarget(s4);
                 }
+                if (duel.active) {
+                    var s5 = worldToScreen(duel.tx, duel.tz);
+                    if (s5 && s5.dist < VIEW_DIST) drawTarget(s5);
+                }
 
                 if (levelGoal && levelGoal.wps && gameActive) {
                     var _nwp = levelGoal.wps[levelGoal.have];
@@ -3927,23 +4195,27 @@
                     var s = worldToScreen(p.x, p.z, p.y);
                     if (!s || s.dist > VIEW_DIST) continue;
                     var growT = 1 - p.life;
-                    var size = Math.min(36, Math.max(1, s.scale * p.size * 0.26 * (1 + growT * (p.grow || 0))));
-                    var alpha = p.life * (p.kind === 'spark' ? 0.95 : 0.42);
+                    var size = Math.min(46, Math.max(1, s.scale * p.size * 0.26 * (1 + growT * (p.grow || 0))));
+                    var alpha = p.life * (p.kind === 'spark' ? 0.9 : 0.34);
+                    if (s.dist > 380) alpha *= Math.max(0, 1 - (s.dist - 380) / 620);
+                    if (alpha < 0.01) continue;
                     if (p.kind === 'spark') {
-                        ctx.fillStyle = p.color + alpha.toFixed(3) + ')';
+                        var sr2 = Math.max(1.2, size * 0.7);
+                        var sg2 = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, sr2);
+                        sg2.addColorStop(0, 'rgba(255,255,238,' + alpha.toFixed(3) + ')');
+                        sg2.addColorStop(0.35, p.color + (alpha * 0.7).toFixed(3) + ')');
+                        sg2.addColorStop(1, p.color + '0)');
+                        ctx.fillStyle = sg2;
                         ctx.beginPath();
-                        ctx.arc(s.x, s.y, Math.max(1, size * 0.5), 0, Math.PI * 2);
-                        ctx.fill();
-                        ctx.fillStyle = 'rgba(255,255,240,' + (alpha * 0.9).toFixed(3) + ')';
-                        ctx.beginPath();
-                        ctx.arc(s.x, s.y, Math.max(0.6, size * 0.22), 0, Math.PI * 2);
+                        ctx.arc(s.x, s.y, sr2, 0, Math.PI * 2);
                         ctx.fill();
                         continue;
                     }
                     var r = size;
-                    var grad = ctx.createRadialGradient(s.x, s.y, r * 0.15, s.x, s.y, r);
-                    grad.addColorStop(0, p.color + (alpha * 0.85).toFixed(3) + ')');
-                    grad.addColorStop(0.55, p.color + (alpha * 0.45).toFixed(3) + ')');
+                    var grad = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, r);
+                    grad.addColorStop(0, p.color + (alpha * 0.78).toFixed(3) + ')');
+                    grad.addColorStop(0.42, p.color + (alpha * 0.42).toFixed(3) + ')');
+                    grad.addColorStop(0.72, p.color + (alpha * 0.15).toFixed(3) + ')');
                     grad.addColorStop(1, p.color + '0)');
                     ctx.fillStyle = grad;
                     ctx.beginPath();
@@ -5283,16 +5555,16 @@
                 if (intensity <= 0) return;
                 var cxp = W * 0.5, cyp = H * 0.44;
                 var reach = Math.max(W, H) * 0.5;
-                var count = Math.floor(intensity * 14);
+                var count = Math.floor(intensity * 9);
                 ctx.lineCap = 'round';
-                ctx.lineWidth = 1 + intensity;
+                ctx.lineWidth = 0.8 + intensity * 0.8;
                 for (var i = 0; i < count; i++) {
                     var ang = Math.random() * Math.PI * 2;
                     var ca = Math.cos(ang), sa = Math.sin(ang);
                     var r0 = reach * (0.34 + Math.random() * 0.4);
                     var x1 = cxp + ca * r0, y1 = cyp + sa * r0;
                     var len = (18 + Math.random() * 46) * intensity;
-                    ctx.strokeStyle = 'rgba(255,255,255,' + (intensity * 0.14).toFixed(3) + ')';
+                    ctx.strokeStyle = 'rgba(255,255,255,' + (intensity * 0.09).toFixed(3) + ')';
                     ctx.beginPath();
                     ctx.moveTo(x1, y1);
                     ctx.lineTo(x1 + ca * len, y1 + sa * len);
@@ -5555,6 +5827,7 @@
                             updateZone(dt);
                         }
                         updateLevelGoal(dt);
+                        updateDuel(dt);
                         updateParticles(dt);
                         netSyncState();
                     }
@@ -5580,18 +5853,31 @@
             var _v3 = null, _dummy = null;
             var tCentX = 1e18, tCentZ = 1e18;
             var treeBX = 1e18, treeBZ = 1e18;
-            var T3_SIZE = 2600, T3_SEG = 84, T3_STEP = T3_SIZE / T3_SEG;
+            var T3_SIZE = 2600, T3_SEG = 104, T3_STEP = T3_SIZE / T3_SEG;
             var LEAF_MAX = 1600;
 
             function makeGrainTexture() {
                 var c = document.createElement('canvas'); c.width = c.height = 256;
                 var g = c.getContext('2d');
-                var img = g.createImageData(256, 256);
-                for (var i = 0; i < 256 * 256; i++) {
-                    var v = 208 + Math.random() * 47;
-                    img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255;
+                var s = document.createElement('canvas'); s.width = s.height = 64;
+                var sg = s.getContext('2d');
+                var simg = sg.createImageData(64, 64);
+                for (var i = 0; i < 64 * 64; i++) {
+                    var v = 214 + Math.random() * 34;
+                    simg.data[i * 4] = v; simg.data[i * 4 + 1] = v; simg.data[i * 4 + 2] = v; simg.data[i * 4 + 3] = 255;
                 }
-                g.putImageData(img, 0, 0);
+                sg.putImageData(simg, 0, 0);
+                g.imageSmoothingEnabled = true;
+                g.drawImage(s, 0, 0, 256, 256);
+                var fimg = g.getImageData(0, 0, 256, 256);
+                for (var j = 0; j < 256 * 256; j++) {
+                    var nn = (Math.random() - 0.5) * 12;
+                    var b0 = j * 4;
+                    fimg.data[b0] = Math.max(0, Math.min(255, fimg.data[b0] + nn));
+                    fimg.data[b0 + 1] = Math.max(0, Math.min(255, fimg.data[b0 + 1] + nn));
+                    fimg.data[b0 + 2] = Math.max(0, Math.min(255, fimg.data[b0 + 2] + nn));
+                }
+                g.putImageData(fimg, 0, 0);
                 var t = new THREE.CanvasTexture(c);
                 t.anisotropy = 8;
                 t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -5789,7 +6075,7 @@
                 var key = color + '|' + (config.bodyW || 2) + '|' + (config.bodyL || 4.5) + '|' + (config.spoiler ? 's' : '') +
  '|' + seed + '|' + plateText + '|' + (config.roofStyle || '') + '|' + (hiRes ? 'H' : 'S');
                 if (_carTexCache[key]) return _carTexCache[key];
-                var SS = hiRes ? 2 : 1;
+                var SS = hiRes ? 4 : 2;
                 var W2 = 256, H2 = 128;
                 var LW = W2 * SS, LH = H2 * SS;
                 var spk1 = SPONSORS[seed % SPONSORS.length];
@@ -7644,11 +7930,26 @@
                 T3.terrain.position.set(cx, 0, cz);
             }
 
+            var leafBase = null;
+            function ensureLeafBase() {
+                if (leafBase) return leafBase;
+                leafBase = [];
+                for (var k = 0; k < 3; k++) {
+                    leafBase.push({
+                        n: 0,
+                        px: new Float32Array(LEAF_MAX), py: new Float32Array(LEAF_MAX), pz: new Float32Array(LEAF_MAX),
+                        sx: new Float32Array(LEAF_MAX), sy: new Float32Array(LEAF_MAX), sz: new Float32Array(LEAF_MAX),
+                        ry: new Float32Array(LEAF_MAX), ph: new Float32Array(LEAF_MAX)
+                    });
+                }
+                return leafBase;
+            }
             function rebuildTrees() {
                 var bx = Math.round(camX / 34) * 34, bz = Math.round(camZ / 34) * 34;
                 if (bx === treeBX && bz === treeBZ) return;
                 treeBX = bx; treeBZ = bz;
                 var counts = [0, 0, 0], trunkN = 0;
+                ensureLeafBase();
                 var dummy = _dummy;
                 var maxD = 980 * 980;
                 for (var i = 0; i < trees.length; i++) {
@@ -7680,6 +7981,12 @@
                     dummy.updateMatrix();
                     T3.leaf[lt].setMatrixAt(counts[lt], dummy.matrix);
                     T3.leaf[lt].setColorAt(counts[lt], _col.set(t.color || '#3f6a34'));
+                    var lb = leafBase[lt];
+                    var li = counts[lt];
+                    lb.px[li] = wx; lb.py[li] = ty + trunkH * 0.9; lb.pz[li] = wz;
+                    lb.sx[li] = dummy.scale.x; lb.sy[li] = dummy.scale.y; lb.sz[li] = dummy.scale.z;
+                    lb.ry[li] = (t.seed || 0) * 1.7;
+                    lb.ph[li] = (t.seed || 0) * 7.3;
                     counts[lt]++;
                 }
                 T3.trunk.count = trunkN;
@@ -7689,6 +7996,43 @@
                     T3.leaf[k].count = counts[k];
                     T3.leaf[k].instanceMatrix.needsUpdate = true;
                     if (T3.leaf[k].instanceColor) T3.leaf[k].instanceColor.needsUpdate = true;
+                    leafBase[k].n = counts[k];
+                }
+            }
+
+            function applyLeafWind(tm) {
+                if (!leafBase || !T3.leaf) return;
+                for (var k = 0; k < 3; k++) {
+                    var lb = leafBase[k];
+                    var mesh = T3.leaf[k];
+                    if (!mesh || !lb.n) continue;
+                    var arr = mesh.instanceMatrix.array;
+                    for (var i = 0; i < lb.n; i++) {
+                        var ph = lb.ph[i];
+                        var tilt = Math.sin(tm * 1.35 + ph) * 0.055 + Math.sin(tm * 2.7 + ph * 1.7) * 0.024;
+                        var yaw = lb.ry[i] + Math.sin(tm * 0.9 + ph * 0.6) * 0.05;
+                        var tlS = Math.sin(tilt), tlC = Math.cos(tilt);
+                        var ywS = Math.sin(yaw), ywC = Math.cos(yaw);
+                        var sX = lb.sx[i], sY = lb.sy[i], sZ = lb.sz[i];
+                        var o = i * 16;
+                        arr[o] = tlC * ywC * sX;
+                        arr[o + 1] = tlS * ywC * sX;
+                        arr[o + 2] = -ywS * sX;
+                        arr[o + 3] = 0;
+                        arr[o + 4] = -tlS * sY;
+                        arr[o + 5] = tlC * sY;
+                        arr[o + 6] = 0;
+                        arr[o + 7] = 0;
+                        arr[o + 8] = tlC * ywS * sZ;
+                        arr[o + 9] = tlS * ywS * sZ;
+                        arr[o + 10] = ywC * sZ;
+                        arr[o + 11] = 0;
+                        arr[o + 12] = lb.px[i];
+                        arr[o + 13] = lb.py[i];
+                        arr[o + 14] = lb.pz[i];
+                        arr[o + 15] = 1;
+                    }
+                    mesh.instanceMatrix.needsUpdate = true;
                 }
             }
 
@@ -7730,9 +8074,9 @@
                 threeCamera.updateMatrixWorld();
 
                 var si = colors.sunIntensity;
-                T3.amb.intensity = 0.30 + 0.35 * si;
-                T3.hemi.intensity = 0.35 + 0.45 * si;
-                T3.dir.intensity = 0.35 + 0.95 * si;
+                T3.amb.intensity = 0.22 + 0.26 * si;
+                T3.hemi.intensity = 0.30 + 0.38 * si;
+                T3.dir.intensity = 0.45 + 1.10 * si;
                 T3.dir.color.set(colors.sunColor);
                 T3.dir.position.set(camX + sunDir.x * 400, camY + sunDir.y * 400 + 120, camZ + sunDir.z * 400);
                 T3.dir.target.position.set(camX, 0, camZ);
@@ -7748,6 +8092,7 @@
 
                 rebuildTerrain();
                 rebuildTrees();
+                applyLeafWind(performance.now() * 0.001);
 
                 if (T3.player) {
                     var cfg = player.carConfig || CAR_PACKS[0];

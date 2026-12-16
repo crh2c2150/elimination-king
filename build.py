@@ -5,7 +5,7 @@ import hashlib
 import os
 import sys
 
-EXPECT_MD5 = "66bf18dc97903dca2c9c4d34c3c4bf44"
+EXPECT_MD5 = "f778f853da577b8c352799f3a7c87866"
 OUT = "淘汰之王.html"
 
 SEGMENTS = [

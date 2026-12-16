@@ -90,7 +90,7 @@
         }
         #home-screen .logo {
             position: relative; z-index: 2;
-            font-size: clamp(2.6rem, 10vw, 5.2rem); font-weight: 900; letter-spacing: 8px;
+            font-size: clamp(2.6rem, 11vw, 6.2rem); font-weight: 900; letter-spacing: 8px;
             font-style: italic;
             background: linear-gradient(135deg, #fff 0%, #ffe27a 28%, #ff9a3c 55%, #ff4d6d 82%, #fff 100%);
             background-size: 220% 220%;
@@ -303,8 +303,27 @@
         #home-screen .menu {
             position: relative; z-index: 2;
             display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;
-            width: 90%; max-width: 560px;
+            width: min(780px, 92vw);
+            animation: menuIn 0.55s 0.1s cubic-bezier(0.2, 0.8, 0.3, 1) backwards;
         }
+        @keyframes menuIn {
+            from { opacity: 0; transform: translateY(22px); }
+            to { opacity: 1; transform: none; }
+        }
+        @keyframes menuBtnIn {
+            from { opacity: 0; transform: skewX(-6deg) translateY(22px); }
+            to { opacity: 1; transform: skewX(-6deg); }
+        }
+        #home-screen .menu .menu-btn { animation: menuBtnIn 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) backwards; }
+        #home-screen .menu .menu-btn:nth-child(2) { animation-delay: 0.06s; }
+        #home-screen .menu .menu-btn:nth-child(3) { animation-delay: 0.12s; }
+        #home-screen .menu .menu-btn:nth-child(4) { animation-delay: 0.18s; }
+        #home-screen .menu .menu-btn:nth-child(5) { animation-delay: 0.24s; }
+        #home-screen .menu .menu-btn:nth-child(6) { animation-delay: 0.30s; }
+        #home-screen .menu .menu-btn:nth-child(7) { animation-delay: 0.36s; }
+        #home-screen .menu .menu-btn:nth-child(8) { animation-delay: 0.42s; }
+        #home-screen .menu .menu-btn:nth-child(n+9) { animation-delay: 0.48s; }
+        #home-screen .menu .menu-btn.primary { animation-name: menuBtnIn, fhPulse; animation-duration: 0.5s, 2.6s; animation-delay: 0s, 0.6s; animation-iteration-count: 1, infinite; animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1), ease-in-out; }
         .game-menu {
             position: fixed; inset: 0; z-index: 4000;
             display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -1209,6 +1228,10 @@
                 <span class="icon">🚗</span>
                 <div class="btn-content">自由驾驶<span class="btn-sub">FREE ROAM</span></div>
             </div>
+            <div class="menu-btn" id="menu-resume" style="display:none;">
+                <span class="icon">▶️</span>
+                <div class="btn-content">继续任务<span class="btn-sub">RESUME · 断点续关</span></div>
+            </div>
             <div class="menu-btn" id="menu-online">
                 <span class="icon">🌐</span>
                 <div class="btn-content">联机游戏<span class="btn-sub">P2P 直连</span></div>
@@ -1569,6 +1592,10 @@
                 <div class="online-btn-primary" data-mode="eliminator">🏁 淘汰之王</div>
                 <div class="online-btn-primary" data-mode="freeroam">🚗 自由驾驶</div>
             </div>
+            <div class="online-btn-row" id="duel-row" style="display:none;">
+                <div class="online-btn-primary" id="duel-btn">⚔️ 1v1 单挑竞速</div>
+            </div>
+            <div id="duel-status" style="display:none;"></div>
             <div id="online-mode-wait">✅ 已连接 · 等待主机选择模式…</div>
             <div id="online-fps">客户端帧率 --</div>
         </div>
