@@ -276,8 +276,7 @@
             #home-screen .fh-garage-hint { display: none; }
             #home-screen .menu { gap: 5px; }
             .menu-btn { padding: 5px 10px; font-size: 0.75rem; }
-            .menu-btn .btn-sub { display: none; }
-            #home-screen .fh-stats { margin-top: 5px; gap: 16px; }
+                #home-screen .fh-stats { margin-top: 5px; gap: 16px; }
             .fh-stat-num { font-size: 0.82rem; }
             #home-screen .fh-footer { margin-top: 4px; font-size: 0.44rem; }
         }
@@ -462,11 +461,6 @@
         }
         .menu-btn:hover .btn-content::before { color: #ffd257; text-shadow: 0 0 10px rgba(255,210,87,0.85); }
         .menu-btn .icon { font-size: 1.35rem; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.5)); }
-        .menu-btn .btn-sub {
-            display: block; font-size: 0.5rem; opacity: 0.62;
-            font-weight: 500; letter-spacing: 3px; margin-top: 3px;
-            text-transform: uppercase;
-        }
         .menu-btn .btn-content { display: flex; flex-direction: column; align-items: center; }
         #home-screen .menu { counter-reset: fhm; }
         .menu-btn { counter-increment: fhm; }
@@ -1237,7 +1231,6 @@
             .top-chip .val { font-size: 0.78rem; }
             #h2h-countdown { font-size: clamp(2.8rem, 13vw, 4.3rem); }
         }
-        .menu-btn .btn-sub { display: none; }
         #more-menu { display: none; }
         #more-menu.open { display: block; }
         #menu-more .btn-content { color: #ffd257; font-weight: 800; }
@@ -1284,24 +1277,24 @@
             <div class="menu-sec">核心玩法</div>
             <div class="menu-btn primary" id="menu-eliminator">
                 <span class="icon">🏁</span>
-                <div class="btn-content">淘汰之王<span class="btn-sub">ELIMINATOR · 大逃杀赛车</span></div>
+                <div class="btn-content">淘汰之王</div>
             </div>
             <div class="menu-btn ranked" id="menu-ranked">
                 <span class="icon">🏆</span>
-                <div class="btn-content">排位赛<span class="btn-sub">RANKED · 段位积分</span></div>
+                <div class="btn-content">排位赛</div>
             </div>
             <div class="menu-btn" id="menu-free">
                 <span class="icon">🚗</span>
-                <div class="btn-content">自由驾驶<span class="btn-sub">FREE ROAM</span></div>
+                <div class="btn-content">自由驾驶</div>
             </div>
             <div class="menu-btn" id="menu-resume" style="display:none;">
                 <span class="icon">▶️</span>
-                <div class="btn-content">继续任务<span class="btn-sub">RESUME · 断点续关</span></div>
+                <div class="btn-content">继续任务</div>
             </div>
             <div class="menu-sec">进度 · 奖励</div>
             <div class="menu-btn primary" id="menu-level">
                 <span class="icon">🗺️</span>
-                <div class="btn-content">关卡挑战 · 100关<span class="btn-sub">CAMPAIGN · 过关赢点数换皮肤</span></div>
+                <div class="btn-content">关卡挑战 · 100关</div>
             </div>
             <div class="menu-btn" id="menu-more">
                 <span class="icon">➕</span>
@@ -1311,52 +1304,52 @@
                 <div class="menu-sec">竞速挑战</div>
                 <div class="menu-btn" id="menu-timer">
                     <span class="icon">⏱️</span>
-                    <div class="btn-content">计时赛<span class="btn-sub">TIME ATTACK · 分秒必争</span></div>
+                    <div class="btn-content">计时赛</div>
                 </div>
                 <div class="menu-btn" id="menu-drag">
                     <span class="icon">🚀</span>
-                    <div class="btn-content">直线加速<span class="btn-sub">DRAG RACE · 0-400m</span></div>
+                    <div class="btn-content">直线加速</div>
                 </div>
                 <div class="menu-btn" id="menu-drift">
                     <span class="icon">🌀</span>
-                    <div class="btn-content">漂移赛<span class="btn-sub">DRIFT · 滑行积分</span></div>
+                    <div class="btn-content">漂移赛</div>
                 </div>
                 <div class="menu-btn" id="menu-speed">
                     <span class="icon">⚡</span>
-                    <div class="btn-content">极速挑战<span class="btn-sub">SPEED · 拉极速</span></div>
+                    <div class="btn-content">极速挑战</div>
                 </div>
                 <div class="menu-sec">休闲 · 系统</div>
                 <div class="menu-btn" id="menu-online">
                     <span class="icon">🌐</span>
-                    <div class="btn-content">联机游戏<span class="btn-sub">P2P 直连</span></div>
+                    <div class="btn-content">联机游戏</div>
                 </div>
                 <div class="menu-btn" id="menu-shop">
                     <span class="icon">🛍️</span>
-                    <div class="btn-content">积分商城<span class="btn-sub">SHOP · 点数兑换车漆皮肤</span></div>
+                    <div class="btn-content">积分商城</div>
                 </div>
                 <div class="menu-btn" id="menu-lottery">
                     <span class="icon">🎰</span>
-                    <div class="btn-content">幸运抽奖<span class="btn-sub">LOTTERY · 抽哪关打哪关</span></div>
+                    <div class="btn-content">幸运抽奖</div>
                 </div>
                 <div class="menu-btn" id="menu-livery">
                     <span class="icon">🎨</span>
-                    <div class="btn-content">车辆涂装<span class="btn-sub">LIVERY · 车包等级</span></div>
+                    <div class="btn-content">车辆涂装</div>
                 </div>
                 <div class="menu-btn" id="menu-time">
                     <span class="icon">☀️</span>
-                    <div class="btn-content">昼夜调节<span class="btn-sub">TIME OF DAY</span></div>
+                    <div class="btn-content">昼夜调节</div>
                 </div>
                 <div class="menu-btn" id="menu-leaderboard">
                     <span class="icon">📋</span>
-                    <div class="btn-content">本地排行榜<span class="btn-sub">LEADERBOARD · 存本机</span></div>
+                    <div class="btn-content">本地排行榜</div>
                 </div>
                 <div class="menu-btn" id="menu-keybind">
                     <span class="icon">⌨️</span>
-                    <div class="btn-content">自定义键位<span class="btn-sub">KEY BINDINGS</span></div>
+                    <div class="btn-content">自定义键位</div>
                 </div>
                 <div class="menu-btn" id="menu-settings">
                     <span class="icon">⚙️</span>
-                    <div class="btn-content">游戏设置<span class="btn-sub">手感 · 音量 · 主题</span></div>
+                    <div class="btn-content">游戏设置</div>
                 </div>
             </div>
         </div>

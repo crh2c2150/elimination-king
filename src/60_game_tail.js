@@ -3360,10 +3360,19 @@
                     if (speedFrac > gHi + 0.015) player.gearTq = 0.12;
                     else if (speedFrac < gLo - 0.02 && player.gear > 1) player.gearTq = 0.45;
                 } else {
-                    player.engineRPM = 1000 + speedFrac * 6000;
                     if (!(player.gear >= 1)) player.gear = 1;
-                    if (speedFrac > player.gear / 6 + 0.03 && player.gear < 6) player.gear++;
-                    else if (speedFrac < (player.gear - 1) / 6 - 0.03 && player.gear > 1) player.gear--;
+                    var nowG = performance.now();
+                    if (speedFrac > player.gear / 6 + 0.03 && player.gear < 6) {
+                        player.gear++;
+                        player.gearLockT = nowG;
+                    } else if (speedFrac < (player.gear - 1) / 6 - 0.03 && player.gear > 1 &&
+                        (!player.gearLockT || nowG - player.gearLockT > 480)) {
+                        player.gear--;
+                        player.gearLockT = nowG;
+                    }
+                    var gLoA = (player.gear - 1) / 6, gHiA = player.gear / 6;
+                    var inGearA = Math.min(1, Math.max(0, (speedFrac - gLoA) / Math.max(0.02, gHiA - gLoA)));
+                    player.engineRPM = 1100 + inGearA * 6200;
                     player.gearTq = 1;
                 }
                 player.wheelSpin += player.speed * dt * 0.1;
@@ -4026,12 +4035,12 @@
                 var sunX = a.x + (c.x - a.x) * t;
                 var sunY = a.y + (c.y - a.y) * t;
                 var sunIntensity = a.i + (c.i - a.i) * t;
-                if (p >= 0.30 && p < 0.70) {
-                    var nt = (p - 0.30) / 0.40;
+                if (p >= 0.14 && p < 0.87) {
+                    var nt = (p - 0.14) / 0.73;
                     var arc = Math.sin(nt * Math.PI);
-                    sunIntensity = 0.94 + 0.06 * arc;
-                    sunY = 0.17 - 0.04 * arc;
-                    sunX = 0.30 + 0.40 * nt;
+                    sunY = 0.34 - 0.20 * arc;
+                    sunX = 0.14 + 0.72 * nt;
+                    sunIntensity = Math.max(sunIntensity, 0.3 + 0.7 * Math.pow(arc, 0.55));
                 }
                 return { skyTop: skyTop, skyMid: skyMid, skyBot: skyBot, ground1: ground1, ground2: ground2,
                     sunColor: sunColor, sunX: sunX, sunY: sunY, sunIntensity: sunIntensity };
@@ -4967,6 +4976,10 @@
                             ctx.shadowBlur = 0;
                         }
                     }
+                    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+                    ctx.lineWidth = 1;
+                    fillQuadPath(quad);
+                    ctx.stroke();
                     if (k === 0 && rows >= 1) {
                         var dq = [quadPt(quad, 0.42, 0.74), quadPt(quad, 0.58, 0.74),
                                   quadPt(quad, 0.58, 0.99), quadPt(quad, 0.42, 0.99)];
@@ -4983,6 +4996,10 @@
                     fillQuadPath(roofQuad);
                     ctx.fill();
                     textureOnQuad(getPhotoPattern('roof_tile'), roofQuad, 0.4 * (1 - fDist), b.w * 1.6);
+                    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+                    ctx.lineWidth = 1;
+                    fillQuadPath(roofQuad);
+                    ctx.stroke();
                 }
                 if (pitched) {
                     var rise = b.h * 0.32;
@@ -6250,6 +6267,32 @@
                     g.drawImage(aui, 0, 0, w, Math.round(h * 0.58));
                     g.restore();
                 }
+                var nightA = (0.5 - colors.sunIntensity) / 0.5;
+                if (nightA > 0.02) {
+                    if (nightA > 1) nightA = 1;
+                    for (var si2 = 0; si2 < 110; si2++) {
+                        var stx = noiseHash(si2 * 17 + 3, 991) * w;
+                        var sty = noiseHash(si2 * 29 + 7, 733) * h * 0.44;
+                        var sbr = (0.3 + 0.7 * noiseHash(si2 * 5 + 11, 417)) * nightA;
+                        var twk = 0.72 + 0.28 * Math.sin(dayProgress * 5200 + si2 * 1.7);
+                        g.fillStyle = 'rgba(255,253,240,' + (sbr * twk).toFixed(3) + ')';
+                        var ssz = sbr > 0.78 ? 2 : 1;
+                        g.fillRect(stx, sty, ssz, ssz);
+                    }
+                    var mx2 = (1 - colors.sunX) * w;
+                    var my2 = (0.36 - 0.16 * Math.sin(Math.PI * 0.5)) * h * 0.48 + h * 0.06;
+                    var mg2 = g.createRadialGradient(mx2, my2, 0, mx2, my2, 40);
+                    mg2.addColorStop(0, 'rgba(244,247,255,' + (nightA * 0.95).toFixed(3) + ')');
+                    mg2.addColorStop(0.4, 'rgba(224,232,252,' + (nightA * 0.42).toFixed(3) + ')');
+                    mg2.addColorStop(1, 'rgba(210,224,255,0)');
+                    g.fillStyle = mg2;
+                    g.beginPath(); g.arc(mx2, my2, 40, 0, Math.PI * 2); g.fill();
+                    g.fillStyle = 'rgba(255,255,255,' + (nightA * 0.9).toFixed(3) + ')';
+                    g.beginPath(); g.arc(mx2, my2, 13, 0, Math.PI * 2); g.fill();
+                    g.fillStyle = 'rgba(176,188,214,' + (nightA * 0.5).toFixed(3) + ')';
+                    g.beginPath(); g.arc(mx2 - 4, my2 - 3, 3, 0, Math.PI * 2); g.fill();
+                    g.beginPath(); g.arc(mx2 + 5, my2 + 4, 2, 0, Math.PI * 2); g.fill();
+                }
                 var ci = Math.floor(dayProgress * 100000);
                 for (var k = 0; k < 14; k++) {
                     var rx = noiseHash(k * 13 + 1, ci % 97) * w;
@@ -6449,9 +6492,15 @@
                         : ((seed >>> 11) % 3 === 0 ? 'race_stripes' : null)));
                     var ovi = ovk ? getTexImg(ovk) : null;
                     if (ovi) {
-                        g.save(); g.globalAlpha = 0.55;
+                        g.save(); g.globalAlpha = 0.8;
                         g.drawImage(ovi, 0, 0, W2, H2);
                         g.restore();
+                        if (ovk === 'flame_paint') {
+                            g.save(); g.globalAlpha = 0.55;
+                            g.drawImage(ovi, 0, -H2 * 0.5, W2, H2);
+                            g.drawImage(ovi, 0, H2 * 0.5, W2, H2);
+                            g.restore();
+                        }
                     }
                     g.fillStyle = 'rgba(255,255,255,0.16)';
                     g.fillRect(0, H2 * 0.30, W2, 6);

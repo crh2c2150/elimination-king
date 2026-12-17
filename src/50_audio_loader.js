@@ -125,15 +125,15 @@
                 audioHadAlive = player.alive;
                 var t = actx.currentTime;
                 var rpm = player.engineRPM || 1000;
-                var freq = 30 + rpm * 0.022;
+                var freq = 26 + rpm * 0.027;
                 var running = gameActive && player.alive && soundOn;
                 if (engOsc) {
-                    engOsc.frequency.setTargetAtTime(freq, t, 0.05);
-                    engOsc2.frequency.setTargetAtTime(freq * 1.008, t, 0.05);
+                    engOsc.frequency.setTargetAtTime(freq, t, 0.045);
+                    engOsc2.frequency.setTargetAtTime(freq * 1.011, t, 0.045);
                 }
-                if (engFilt) engFilt.frequency.setTargetAtTime(450 + rpm * 0.34, t, 0.1);
-                if (engG) engG.gain.setTargetAtTime(running ? (0.05 + (keys.accel ? 0.045 : 0.015)) * SET.engVol : 0, t, 0.08);
-                if (windG) windG.gain.setTargetAtTime(running ? Math.min(0.15, (Math.abs(player.speed) / player.maxSpeed) * 0.17) * SET.windVol : 0, t, 0.15);
+                if (engFilt) engFilt.frequency.setTargetAtTime(380 + rpm * 0.42, t, 0.09);
+                if (engG) engG.gain.setTargetAtTime(running ? (0.042 + (keys.accel ? 0.062 : 0.012) + rpm / 7500 * 0.03) * SET.engVol : 0, t, 0.07);
+                if (windG) windG.gain.setTargetAtTime(running ? Math.min(0.16, Math.pow(Math.abs(player.speed) / player.maxSpeed, 1.3) * 0.19) * SET.windVol : 0, t, 0.15);
                 if (scrG) scrG.gain.setTargetAtTime(running ? (player.slipAudio || 0) * 0.11 * SET.windVol : 0, t, 0.06);
             }
 
