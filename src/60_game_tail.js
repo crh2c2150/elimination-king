@@ -265,21 +265,8 @@
             }
 
             function isOnRoad(x, z) {
-                var distFromCenter = Math.sqrt(x * x + z * z);
-                if (distFromCenter < WORLD_SIZE * 0.12) return true;
-                for (var mi = 0; mi < mountains.length; mi++) {
-                    var mt = mountains[mi];
-                    var mdx = x - mt.x;
-                    var mdz = z - mt.z;
-                    var mdist = Math.sqrt(mdx * mdx + mdz * mdz);
-                    if (mdist < mt.radius && mdist > 40) {
-                        for (var r = 0; r < 6; r++) {
-                            var ringRadius = mt.radius * (0.18 + r * 0.14);
-                            if (Math.abs(mdist - ringRadius) < 30) return true;
-                        }
-                    }
-                }
-                return W15d ? W15d[w15Idx(x, z)] === 0 : getTerrainType(x, z) === 'asphalt';
+                if (W15d) return W15d[w15Idx(x, z)] === 0;
+                return getTerrainType(x, z) === 'asphalt';
             }
 
             function biomeRegion(wx, wz, edge) {
@@ -372,13 +359,13 @@
                 var SPECIES = [
                     { type: 'pine',   color: '#1a3a1a', color2: '#255025', hMin: 14, hMax: 30, w: 0.55 },
                     { type: 'pine',   color: '#14301c', color2: '#1e4428', hMin: 18, hMax: 36, w: 0.48 },
-                    { type: 'oak',    color: '#2a4a2a', color2: '#3d6634', hMin: 10, hMax: 20, w: 0.85 },
-                    { type: 'oak',    color: '#3a5a24', color2: '#4f7a30', hMin: 8,  hMax: 16, w: 1.0 },
-                    { type: 'maple',  color: '#4a6a20', color2: '#6a8a30', hMin: 11, hMax: 22, w: 0.9 },
-                    { type: 'maple',  color: '#6a7a24', color2: '#8a9a34', hMin: 9,  hMax: 18, w: 0.95 },
+                    { type: 'oak',    color: '#2a4a2a', color2: '#4a6a30', hMin: 10, hMax: 20, w: 0.85 },
+                    { type: 'oak',    color: '#3a5a24', color2: '#6a7a2e', hMin: 8,  hMax: 16, w: 1.0 },
+                    { type: 'maple',  color: '#b0611d', color2: '#d68a2a', hMin: 11, hMax: 22, w: 0.9 },
+                    { type: 'maple',  color: '#c07a22', color2: '#e0a534', hMin: 9,  hMax: 18, w: 0.95 },
                     { type: 'willow', color: '#3a6a4a', color2: '#4f8a5a', hMin: 10, hMax: 19, w: 1.1 },
                     { type: 'palm',   color: '#2a6a3a', color2: '#3a8a4a', hMin: 12, hMax: 24, w: 0.7 },
-                    { type: 'birch',  color: '#5a7a3a', color2: '#7a9a4a', hMin: 13, hMax: 26, w: 0.5 },
+                    { type: 'birch',  color: '#8a8a3a', color2: '#c9b84a', hMin: 13, hMax: 26, w: 0.5 },
                     { type: 'bush',   color: '#2a4a26', color2: '#3a5f30', hMin: 4,  hMax: 8,  w: 1.2 }
                 ];
                 var DESERT_SPECIES = [
@@ -811,7 +798,7 @@
                 var sNews = document.querySelectorAll('.js-season');
                 for (var si = 0; si < sNews.length; si++) sNews[si].textContent = sInf.icon + ' ' + sInf.name + '进行中';
                 var wkNews = document.querySelectorAll('.js-weekend');
-                var wkTxt = crMul() > 1 ? '💰 周末双倍 CR 生效中：全场 ×2！' : '💰 周末双倍 CR：周六周日全场 ×2';
+                var wkTxt = crMul() > 1 ? '💰 周末双倍点数生效中：全场 ×2！' : '💰 周末双倍点数：周六周日全场 ×2';
                 for (var wi = 0; wi < wkNews.length; wi++) wkNews[wi].textContent = wkTxt;
                 set('fh-player-lv', 'Lv.' + career.level);
                 set('fh-cr-num', career.credits.toLocaleString());
@@ -1074,6 +1061,8 @@
 
             window.addEventListener('keydown', function(e) {
                 if (!listeningKey) return;
+                var ltg = e.target && e.target.tagName;
+                if (ltg === 'INPUT' || ltg === 'TEXTAREA') return;
                 e.preventDefault();
                 var action = listeningKey.dataset.action;
                 var k = e.key;
@@ -1091,6 +1080,8 @@
             });
 
             window.addEventListener('keydown', function(e) {
+                var ktg = e.target && e.target.tagName;
+                if (ktg === 'INPUT' || ktg === 'TEXTAREA') return;
                 if (e.key === 'Escape' && gameActive) {
                     document.getElementById('keybind-panel').classList.add('open');
                 }
@@ -1528,7 +1519,7 @@
                     saveCareer();
                     refreshHomeStats();
                     clearMission();
-                    showMsg('🏁 关卡通过！+' + rw1 + ' CR' + (rw1 > reward ? '（周末双倍）' : ''), 5000);
+                    showMsg('🏁 关卡通过！+' + rw1 + ' 地平线点数' + (rw1 > reward ? '（周末双倍）' : ''), 5000);
                     playSfx('victory', 0.9);
                 } else {
                     if (g.n > 0) {
@@ -1551,7 +1542,7 @@
                     document.getElementById('lr-body').innerHTML =
                         '<div style="text-align:center;font-size:1rem;color:#dfeaff;">' + g.name + '</div>' +
                         '<div style="text-align:center;font-size:0.92rem;margin-top:10px;color:' + (win ? '#9dffce' : '#ff9a9a') + ';">' +
-                        (win ? '奖励 +' + reward + ' CR · 解锁进度 ' + Math.min(100, Math.max(0, (career.levelMax || 1) - 1)) + ' / 100'
+                        (win ? '奖励 +' + reward + ' 地平线点数 · 解锁进度 ' + Math.min(100, Math.max(0, (career.levelMax || 1) - 1)) + ' / 100'
                              : (reason || '')) + '</div>';
                     (function(el) { setTimeout(function() { el.classList.add('open'); }, 500); })(lr);
                 }
@@ -1681,14 +1672,14 @@
                     var isEq = eq === s.id;
                     var btn = isEq ? '<button class="skin-btn equipped" disabled>✓ 已装备</button>'
                         : has ? '<button class="skin-btn owned" data-skin="' + s.id + '" data-act="equip">装备</button>'
-                        : '<button class="skin-btn" data-skin="' + s.id + '" data-act="buy">' + s.price + ' CR</button>';
+                        : '<button class="skin-btn" data-skin="' + s.id + '" data-act="buy">' + s.price + ' 点数</button>';
                     var swCss = 'background:' + s.color + ';';
                     if (s.pattern && typeof TEX_B64 !== 'undefined' && TEX_B64[s.pattern]) {
                         swCss += 'background-image:url(' + TEX_B64[s.pattern] + ');background-size:cover;background-blend-mode:overlay;';
                     }
                     html += '<div class="skin-card"><div class="skin-sw" style="' + swCss + '"></div>' +
                         '<div class="skin-name">' + s.name + '</div>' +
-                        '<div class="skin-price">' + (has ? '已拥有' : s.price + ' CR') + '</div>' + btn + '</div>';
+                        '<div class="skin-price">' + (has ? '已拥有' : s.price + ' 点数') + '</div>' + btn + '</div>';
                 }
                 document.getElementById('shop-list').innerHTML = html;
                 document.getElementById('shop-panel').classList.add('open');
@@ -1784,7 +1775,7 @@
                 }
                 if (career.credits < s.price) {
                     playSfx('deny', 0.8);
-                    showMsg('CR 不足，还差 ' + (s.price - career.credits) + ' CR', 2200);
+                    showMsg('地平线点数不足，还差 ' + (s.price - career.credits) + ' 点数', 2200);
                     return;
                 }
                 career.credits -= s.price;
@@ -1802,7 +1793,7 @@
                 if (lotSpinning) return;
                 if (career.credits < 500) {
                     playSfx('deny', 0.8);
-                    showMsg('CR 不足 500（可过关/漂移赚取）', 2400);
+                    showMsg('地平线点数不足 500（可过关/漂移赚取）', 2400);
                     return;
                 }
                 career.credits -= 500;
@@ -2002,6 +1993,7 @@
                 camY = player.y + 6;
 
                 showMsg(mode === 'eliminator' ? '淘汰之王' : '自由驾驶', 1500);
+                feedMode(mode);
             }
 
             function spawnOpponent(index) {
@@ -2073,6 +2065,30 @@
                 if (dur > 0) {
                     statusTimer = setTimeout(function() { el.style.opacity = '0'; }, dur);
                 }
+            }
+
+            function feedAdd(text, cls) {
+                var box = document.getElementById('kill-feed');
+                if (!box) return;
+                var it = document.createElement('div');
+                it.className = 'kf-item' + (cls ? ' ' + cls : '');
+                it.textContent = text;
+                box.appendChild(it);
+                while (box.children.length > 7) box.removeChild(box.firstChild);
+                setTimeout(function() {
+                    it.classList.add('out');
+                    setTimeout(function() { if (it.parentNode) it.parentNode.removeChild(it); }, 420);
+                }, 7000);
+            }
+            function feedReset() {
+                var box = document.getElementById('kill-feed');
+                if (box) box.innerHTML = '';
+            }
+            function feedMode(mode) {
+                var box = document.getElementById('kill-feed');
+                if (!box) return;
+                box.classList.toggle('on', mode === 'eliminator');
+                feedReset();
             }
 
             function spawnParticles(x, z, y, terrainType, intensity, kind) {
@@ -2367,6 +2383,13 @@
                         if (remotePlayers.has(data.peerId)) remotePlayers.get(data.peerId).alive = false;
                         if (isHost && fromConn) relayToOthers(data, fromConn);
                         break;
+                    case 'chat':
+                        if (typeof data.text !== 'string' || typeof data.name !== 'string') break;
+                        if (data.text.length > 160 || data.name.length > 24) break;
+                        chatLine(String(data.name).slice(0, 16), String(data.text).slice(0, 120));
+                        chatPing();
+                        if (isHost && fromConn) relayToOthers(data, fromConn);
+                        break;
                     case 'duel':
                         if (typeof data.x !== 'number' || typeof data.z !== 'number') break;
                         if (duel.active) break;
@@ -2599,7 +2622,7 @@
                     career.credits += rwD;
                     addCareerXp(20);
                     saveCareer();
-                    showMsg('🏆 单挑获胜！+' + rwD + ' CR' + (rwD > 300 ? '（周末双倍）' : ''), 4000);
+                    showMsg('🏆 单挑获胜！+' + rwD + ' 地平线点数' + (rwD > 300 ? '（周末双倍）' : ''), 4000);
                     playSfx('victory', 0.9);
                     broadcastToPeers({ type: 'duelEnd', peerId: myPeerId, name: player.plate || '对手' });
                 } else {
@@ -2801,6 +2824,74 @@
                 onlineModal.classList.remove('open');
                 stopLobbyScan();
             });
+
+            function chatName() {
+                var n = SET.plate || '玩家';
+                return String(n).slice(0, 12);
+            }
+            function chatLine(name, text, cls) {
+                var log = document.getElementById('chat-log');
+                if (!log) return;
+                var d = document.createElement('div');
+                d.className = 'cm' + (cls ? ' ' + cls : '');
+                var b = document.createElement('b');
+                b.textContent = name + '：';
+                d.appendChild(b);
+                d.appendChild(document.createTextNode(text));
+                log.appendChild(d);
+                while (log.children.length > 60) log.removeChild(log.firstChild);
+                log.scrollTop = log.scrollHeight;
+            }
+            function chatSys(text) {
+                var log = document.getElementById('chat-log');
+                if (!log) return;
+                var d = document.createElement('div');
+                d.className = 'cm sys';
+                d.textContent = text;
+                log.appendChild(d);
+                while (log.children.length > 60) log.removeChild(log.firstChild);
+                log.scrollTop = log.scrollHeight;
+            }
+            function chatPing() {
+                var panel = document.getElementById('chat-panel');
+                var btn = document.getElementById('chat-btn');
+                if (panel && panel.classList.contains('open')) return;
+                if (btn) btn.classList.add('has-new');
+            }
+            function chatSend() {
+                var inp = document.getElementById('chat-input');
+                if (!inp) return;
+                var txt = String(inp.value).replace(/\s+/g, ' ').trim().slice(0, 120);
+                if (!txt) return;
+                inp.value = '';
+                chatLine(chatName(), txt, 'self');
+                if (onlineConnected) {
+                    broadcastToPeers({ type: 'chat', peerId: myPeerId, name: chatName(), text: txt });
+                } else {
+                    chatSys('未联机 · 消息仅自己可见');
+                }
+            }
+            (function bindChat() {
+                var btn = document.getElementById('chat-btn');
+                var panel = document.getElementById('chat-panel');
+                var inp = document.getElementById('chat-input');
+                var send = document.getElementById('chat-send');
+                if (!btn || !panel || !inp) return;
+                btn.addEventListener('click', function() {
+                    var open = panel.classList.toggle('open');
+                    btn.classList.remove('has-new');
+                    if (open) {
+                        if (!onlineConnected) chatSys('未联机 · 创建/加入房间后可与房间内玩家聊天');
+                        setTimeout(function() { inp.focus(); }, 30);
+                    }
+                });
+                inp.addEventListener('keydown', function(e) {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') { e.preventDefault(); chatSend(); }
+                    else if (e.key === 'Escape') { panel.classList.remove('open'); inp.blur(); }
+                });
+                if (send) send.addEventListener('click', chatSend);
+            })();
 
             window.addEventListener('beforeunload', function() {
                 if (peer) {
@@ -3088,7 +3179,7 @@
                             career.credits += ptsW;
                             addCareerXp(Math.min(40, Math.floor(pts / 25)));
                             saveCareer();
-                            showMsg('🔥 漂移 +' + ptsW + ' CR' + (ptsW > pts ? '（周末双倍）' : ''), 1600);
+                            showMsg('🔥 漂移 +' + ptsW + ' 地平线点数' + (ptsW > pts ? '（周末双倍）' : ''), 1600);
                         }
                     }
 
@@ -3154,7 +3245,14 @@
                         player.airborne = true;
                         player.vy = player.speed * Math.max(0.07, -slopeNow) * 0.62 + Math.random() * 2.5;
                         player.airborneTime = 0;
+                    } else if (player.speed > 45 && (player.prevSlope || 0) > 0.055 &&
+                        slopeNow < 0.015 && slopeNow < (player.prevSlope || 0) - 0.03) {
+                        player.airborne = true;
+                        player.vy = player.speed * player.prevSlope * 0.8;
+                        player.airborneTime = 0;
+                        playSfx('leap', 0.5);
                     }
+                    player.prevSlope = slopeNow;
                 }
 
                 var stepX = fx * player.speed * dt * 1.25;
@@ -3187,9 +3285,9 @@
                     if (bodyY < liftY) bodyY = liftY;
                     player.y = bodyY;
                     var pitchTarget = Math.atan2(hF - hB, wb * 2);
-                    var rollTarget = Math.atan2(hR - hL, tw * 2) * 0.8;
+                    var rollTarget = Math.atan2(hR - hL, tw * 2) * 0.62;
                     if (Math.abs(player.speed) > 10) {
-                        rollTarget += -player.steerInput * 0.1;
+                        rollTarget += -player.steerInput * 0.05;
                     }
                     SIM.suspensionStep(dt, player.simSusp, pitchTarget, rollTarget);
                     player.pitchAngle = player.simSusp.pitch;
@@ -3309,8 +3407,10 @@
                         if (d.level > player.level) {
                             applyLevel(d.level, 0);
                             showMsg('🚗 升级至 Lv.' + d.level + ' ' + getCarByLevel(d.level, 0).name, 1600);
+                            feedAdd('你 捡到 Lv.' + d.level + ' ' + getCarByLevel(d.level, 0).name + ' 车包', 'you');
                         } else {
                             showMsg('车包 Lv.' + d.level + '（低于当前）', 900);
+                            feedAdd('你 捡到 Lv.' + d.level + ' 车包', 'you');
                         }
                     }
                 }
@@ -3333,6 +3433,22 @@
                 for (var i = 0; i < opponents.length; i++) {
                     var opp = opponents[i];
                     if (!opp.alive || opp.inH2H) continue;
+
+                    for (var di = 0; di < drops.length; di++) {
+                        var od = drops[di];
+                        if (od.collected) continue;
+                        var odx = opp.x - od.x, odz = opp.z - od.z;
+                        if (odx * odx + odz * odz < 42 && od.level > opp.level) {
+                            od.collected = true;
+                            var opk = getCarByLevel(od.level, 0);
+                            opp.level = od.level;
+                            opp.carConfig = opk;
+                            opp.maxSpeed = opk.spd * 0.8;
+                            opp.accel = opk.acc * 0.75;
+                            feedAdd(opp.name + ' 捡到 Lv.' + od.level + ' ' + opk.name + ' 车包', 'pickup');
+                            break;
+                        }
+                    }
 
                     var cpdx = wrapDelta(opp.x - player.x), cpdz = wrapDelta(opp.z - player.z);
                     var cpd2 = cpdx * cpdx + cpdz * cpdz;
@@ -3425,6 +3541,7 @@
                             aliveCount--;
                             updateAliveUI();
                             var mvx = wrapDelta(victim.x - player.x), mvz = wrapDelta(victim.z - player.z);
+                            feedAdd(opp.name + ' 淘汰了 ' + victim.name);
                             if (mvx * mvx + mvz * mvz < 900 * 900) {
                                 showMsg('⚔️ ' + opp.name + ' 淘汰了 ' + victim.name, 1200);
                             }
@@ -3709,6 +3826,7 @@
                         updateAliveUI();
                         career.kills++; career.credits += 800 * crMul(); addCareerXp(40);
                         matchKills++;
+                        feedAdd('你 淘汰了 ' + opp.name + '（+' + opp.level + ' 级车包）', 'you');
                     }
                     var newLv = Math.min(15, Math.max(player.level + 1, opp ? opp.level : player.level));
                     applyLevel(newLv, 0);
@@ -3719,6 +3837,7 @@
                     gameActive = false;
                     gameFinished = true;
                     showMsg('💥 你被淘汰了...', 5000);
+                    if (opp) feedAdd(opp.name + ' 淘汰了 你');
                     applyRankedResult(false, matchKills);
                 }
                 h2h.opponent = null;
@@ -3770,7 +3889,7 @@
                     gameFinished = true;
                     career.wins++; career.credits += 5000 * crMul(); addCareerXp(120);
                     refreshHomeStats();
-                    showMsg('🏆 冠军! 你是淘汰之王!' + (crMul() > 1 ? '（周末双倍CR）' : ''), 5000);
+                    showMsg('🏆 冠军! 你是淘汰之王!' + (crMul() > 1 ? '（周末双倍）' : ''), 5000);
                     applyRankedResult(true, matchKills);
                     return;
                 }
@@ -3803,7 +3922,7 @@
                     gameFinished = true;
                     career.wins++; career.credits += 5000 * crMul(); addCareerXp(120);
                     refreshHomeStats();
-                    showMsg('🏆 你是淘汰之王!' + (crMul() > 1 ? '（周末双倍CR）' : ''), 5000);
+                    showMsg('🏆 你是淘汰之王!' + (crMul() > 1 ? '（周末双倍）' : ''), 5000);
                     playSfx('win', 0.9);
                     applyRankedResult(true, matchKills);
                     return;
@@ -5359,10 +5478,10 @@
                 ctx.translate(cx, cy + suspY - airY);
 
                 if (Math.abs(player.pitchAngle) > 0.05) {
-                    ctx.rotate(-player.pitchAngle * 0.3);
+                    ctx.rotate(-player.pitchAngle * 0.24);
                 }
                 if (Math.abs(player.rollAngle) > 0.01) {
-                    ctx.rotate(-player.rollAngle * 0.5);
+                    ctx.rotate(-player.rollAngle * 0.32);
                 }
                 if (Math.abs(player.driftYaw) > 0.004) ctx.rotate(-player.driftYaw);
 
@@ -8159,30 +8278,41 @@
                 return mesh;
             }
 
+            function paintAsphalt(g) {
+                g.fillStyle = '#55575d';
+                g.fillRect(0, 0, 256, 128);
+                var dots = ['#4b4d53', '#5d5f66', '#65676e', '#46484e', '#5a5c62', '#6a6c72'];
+                for (var i = 0; i < 2600; i++) {
+                    g.fillStyle = dots[i % 6];
+                    g.fillRect((Math.random() * 256) | 0, (Math.random() * 128) | 0, 1 + ((Math.random() * 2) | 0), 1);
+                }
+                for (var b = 0; b < 26; b++) {
+                    g.fillStyle = 'rgba(' + ((Math.random() * 40) | 0) + ',' + ((Math.random() * 40) | 0) + ',' + ((Math.random() * 44) | 0) + ',0.09)';
+                    var bw = 14 + ((Math.random() * 40) | 0), bh = 8 + ((Math.random() * 24) | 0);
+                    g.fillRect((Math.random() * 256) | 0, (Math.random() * 128) | 0, bw, bh);
+                }
+                g.fillStyle = 'rgba(0,0,0,0.055)';
+                g.fillRect(0, 28, 256, 18);
+                g.fillRect(0, 82, 256, 18);
+            }
             var _roadTex = null;
             function roadTexture() {
                 if (_roadTex) return _roadTex;
                 var c = document.createElement('canvas');
                 c.width = 256; c.height = 128;
                 var g = c.getContext('2d');
-                g.fillStyle = '#2a2b30';
-                g.fillRect(0, 0, 256, 128);
-                var dots = ['#232427', '#31323a', '#383940', '#1e1f23', '#2d2e34'];
-                for (var i = 0; i < 1400; i++) {
-                    g.fillStyle = dots[i % 5];
-                    g.fillRect((Math.random() * 256) | 0, (Math.random() * 128) | 0, 1 + ((Math.random() * 2) | 0), 1);
-                }
-                g.fillStyle = 'rgba(0,0,0,0.13)';
-                g.fillRect(0, 24, 256, 20);
-                g.fillRect(0, 84, 256, 20);
-                g.fillStyle = 'rgba(255,255,255,0.85)';
-                g.fillRect(0, 4, 256, 5);
-                g.fillRect(0, 119, 256, 5);
-                g.fillStyle = '#e8c84a';
-                g.fillRect(0, 61, 64, 6);
-                g.fillStyle = 'rgba(255,255,255,0.10)';
-                g.fillRect(0, 10, 256, 2);
-                g.fillRect(0, 116, 256, 2);
+                paintAsphalt(g);
+                g.fillStyle = 'rgba(238,238,232,0.92)';
+                g.fillRect(0, 3, 256, 5);
+                g.fillRect(0, 120, 256, 5);
+                g.fillStyle = 'rgba(255,255,255,0.55)';
+                g.fillRect(0, 9, 256, 2);
+                g.fillRect(0, 117, 256, 2);
+                g.fillStyle = '#f2f2ec';
+                for (var d = 0; d < 2; d++) g.fillRect(d * 128 + 8, 61, 76, 6);
+                g.fillStyle = 'rgba(255,255,255,0.16)';
+                g.fillRect(0, 12, 256, 2);
+                g.fillRect(0, 114, 256, 2);
                 var t = new THREE.CanvasTexture(c);
                 t.wrapS = t.wrapT = THREE.RepeatWrapping;
                 t.anisotropy = 16;
@@ -8195,18 +8325,13 @@
                 var c = document.createElement('canvas');
                 c.width = 256; c.height = 128;
                 var g = c.getContext('2d');
-                g.fillStyle = '#2a2b30';
-                g.fillRect(0, 0, 256, 128);
-                var dots = ['#232427', '#31323a', '#383940', '#1e1f23', '#2d2e34'];
-                for (var i = 0; i < 1400; i++) {
-                    g.fillStyle = dots[i % 5];
-                    g.fillRect((Math.random() * 256) | 0, (Math.random() * 128) | 0, 1 + ((Math.random() * 2) | 0), 1);
-                }
-                g.fillStyle = 'rgba(0,0,0,0.10)';
-                g.fillRect(0, 24, 256, 20);
-                g.fillRect(0, 84, 256, 20);
-                g.fillStyle = 'rgba(255,255,255,0.05)';
-                for (var p = 0; p < 6; p++) g.fillRect(0, p * 21 + 4, 256, 1);
+                paintAsphalt(g);
+                g.fillStyle = 'rgba(238,238,232,0.85)';
+                g.fillRect(0, 3, 256, 5);
+                g.fillRect(0, 120, 256, 5);
+                g.fillStyle = 'rgba(0,0,0,0.16)';
+                g.fillRect(0, 44, 256, 2);
+                g.fillRect(0, 84, 256, 2);
                 var t = new THREE.CanvasTexture(c);
                 t.wrapS = t.wrapT = THREE.RepeatWrapping;
                 t.anisotropy = 16;
@@ -8218,22 +8343,8 @@
             var ROAD_MAXQ2 = 4500;
             var _roadOpen = {};
             function roadOn(x, z) {
-                if (W15d && W15d[w15Idx(x, z)] === 0) return true;
-                var dc2 = x * x + z * z;
-                var cR = WORLD_SIZE * 0.12;
-                if (dc2 < cR * cR) return true;
-                for (var mi = 0; mi < mountains.length; mi++) {
-                    var mt = mountains[mi];
-                    var mdx = x - mt.x, mdz = z - mt.z;
-                    var mdist = Math.sqrt(mdx * mdx + mdz * mdz);
-                    if (mdist < mt.radius && mdist > 40) {
-                        for (var r = 0; r < 6; r++) {
-                            var ringRadius = mt.radius * (0.18 + r * 0.14);
-                            if (Math.abs(mdist - ringRadius) < 30) return true;
-                        }
-                    }
-                }
-                return W15d ? false : getTerrainType(x, z) === 'asphalt';
+                if (W15d) return W15d[w15Idx(x, z)] === 0;
+                return getTerrainType(x, z) === 'asphalt';
             }
             function roadShadeAt(wx, wz, hc) {
                 var dd = 7;
@@ -8263,7 +8374,6 @@
                 var lenX = xb - xa, lenZ = zb - za;
                 var B = (lenX < lenZ ? lenX : lenZ) > 26.5 ? B2 : B1;
                 if (B.qc >= B.max) return;
-                var wide = B === B2;
                 var ns;
                 if (lenX >= lenZ * 1.3) ns = false;
                 else if (lenZ >= lenX * 1.3) ns = true;
@@ -8307,22 +8417,19 @@
                             var wx = cw[k][0], wz = cw[k][1];
                             var hc = hq[k];
                             var sh = roadShadeAt(wx, wz, hc);
-                            var mo = 1 + (noiseHash(fa * 7 + 3, (zb | 0) + k * 13) - 0.5) * 0.17;
+                            var mo = 1 + (noiseHash(fa * 7 + 3, (zb | 0) + k * 13) - 0.5) * 0.07;
                             var cv = Math.min(1, sh * mo);
                             pos[vi * 3] = wx;
                             pos[vi * 3 + 1] = hc + need;
                             pos[vi * 3 + 2] = wz;
                             col[vi * 3] = cv; col[vi * 3 + 1] = cv; col[vi * 3 + 2] = cv;
                             nr[vi * 3] = roadNr[0]; nr[vi * 3 + 1] = roadNr[1]; nr[vi * 3 + 2] = roadNr[2];
-                            if (wide) {
-                                uv[vi * 2] = wx / 26;
-                                uv[vi * 2 + 1] = wz / 26;
-                            } else if (ns) {
+                            if (ns) {
                                 uv[vi * 2] = wz / 24;
-                                uv[vi * 2 + 1] = (wx - xa) / (lenX < 26 ? lenX : 26);
+                                uv[vi * 2 + 1] = (wx - xa) / (lenX || 1);
                             } else {
                                 uv[vi * 2] = wx / 24;
-                                uv[vi * 2 + 1] = (wz - za) / (lenZ < 26 ? lenZ : 26);
+                                uv[vi * 2 + 1] = (wz - za) / (lenZ || 1);
                             }
                             vi++;
                         }

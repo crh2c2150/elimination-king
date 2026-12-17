@@ -52,13 +52,13 @@
             var TERRAIN = {
                 asphalt: { name: '柏油路', color: '#26282e', lineColor: '#c8c2b4', speedMul: 1.0,  accMul: 1.0,  steerMul: 1.0,  friction: 0.020, grip: 1.0 },
                 dirt:    { name: '土路',   color: '#a86a26', lineColor: '#9c8a68', speedMul: 0.85, accMul: 0.9,  steerMul: 0.85, friction: 0.025, grip: 0.75 },
-                grass:   { name: '草地',   color: '#4f9a2a', lineColor: '#6d7a4e', speedMul: 0.7,  accMul: 0.8,  steerMul: 0.9,  friction: 0.030, grip: 0.65 },
+                grass:   { name: '草地',   color: '#5d9138', lineColor: '#6d7a4e', speedMul: 0.7,  accMul: 0.8,  steerMul: 0.9,  friction: 0.030, grip: 0.65 },
                 sand:    { name: '沙地',   color: '#efc765', lineColor: '#d6c9a4', speedMul: 0.55, accMul: 0.7,  steerMul: 0.7,  friction: 0.035, grip: 0.5 },
                 snow:    { name: '雪地',   color: '#eef5fb', lineColor: '#f4f7fa', speedMul: 0.65, accMul: 0.75, steerMul: 0.6,  friction: 0.040, grip: 0.4 },
                 mountain:{ name: '山地',   color: '#6b6259', lineColor: '#8d8478', speedMul: 0.5,  accMul: 0.6,  steerMul: 0.7,  friction: 0.045, grip: 0.55 },
                 hill:    { name: '丘陵',   color: '#82a832', lineColor: '#77855a', speedMul: 0.75, accMul: 0.8,  steerMul: 0.85, friction: 0.032, grip: 0.7 },
                 plateau: { name: '高原',   color: '#cfa96a', lineColor: '#a89d80', speedMul: 0.9,  accMul: 0.85, steerMul: 0.95, friction: 0.022, grip: 0.85 },
-                forest:  { name: '林地',   color: '#1e5220', lineColor: '#5f6c4a', speedMul: 0.6,  accMul: 0.72, steerMul: 0.78, friction: 0.038, grip: 0.58 },
+                forest:  { name: '林地',   color: '#2c5a26', lineColor: '#5f6c4a', speedMul: 0.6,  accMul: 0.72, steerMul: 0.78, friction: 0.038, grip: 0.58 },
                 gravel:  { name: '碎石',   color: '#9d9a92', lineColor: '#9c988e', speedMul: 0.78, accMul: 0.82, steerMul: 0.8,  friction: 0.030, grip: 0.72 },
                 mud:     { name: '泥地',   color: '#3d3020', lineColor: '#7d7059', speedMul: 0.45, accMul: 0.58, steerMul: 0.62, friction: 0.048, grip: 0.42 },
                 water:   { name: '河流',   color: '#1a6fa8', lineColor: '#7fc4e8', speedMul: 0.32, accMul: 0.4,  steerMul: 0.5,  friction: 0.075, grip: 0.3 }

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """把 src/ 与 assets/ 合并成单文件游戏：淘汰之王.html，并用 MD5 校验完整性。"""
+import base64
 import hashlib
 import os
 import re
 import sys
 
-EXPECT_MD5 = "3c1c9c824abbf2f3e5a0a52d4eb0728a"
+EXPECT_MD5 = "0fbecd77f5d672ecc928ac61f4c311f5"
 OUT = "淘汰之王.html"
 
 SEGMENTS = [
@@ -54,6 +55,11 @@ def update_expect(digest):
         f.write(text[:start] + digest + text[end:])
 
 
+AUDIO_RE = re.compile(
+    r"""["']?([A-Za-z_][\w]*)["']?\s*:\s*(['"])data:audio/[\w/+.-]+;base64,([A-Za-z0-9+/=\s]+)\2"""
+)
+
+
 def make_audio_js():
     specs = [
         ("assets/bgm.b64", "BGM_B64", None),
@@ -62,6 +68,13 @@ def make_audio_js():
         ("assets/sfx_2.b64", "SFX_B64_2", "SFX_B64"),
     ]
     out = []
+    adir = os.path.join("web", "audio")
+    if os.path.isdir(adir):
+        for n in os.listdir(adir):
+            os.remove(os.path.join(adir, n))
+    os.makedirs(adir, exist_ok=True)
+    total = 0
+    count = 0
     for path, var, dst in specs:
         with open(path, "r", encoding="utf-8") as f:
             t = f.read()
@@ -69,11 +82,25 @@ def make_audio_js():
         if not m:
             raise SystemExit("音频分片解析失败：" + path)
         lit = m.group(1)
+        entries = AUDIO_RE.findall(lit)
+        if not entries:
+            raise SystemExit("音频条目解析失败：" + path)
+        manifest = []
+        for key, _q, b64 in entries:
+            raw = base64.b64decode(re.sub(r"\s+", "", b64))
+            fn = "%s_%s.mp3" % (var, key)
+            with open(os.path.join(adir, fn), "wb") as f:
+                f.write(raw)
+            total += len(raw)
+            count += 1
+            manifest.append('"%s":"audio/%s"' % (key, fn))
+        lit2 = "{" + ",".join(manifest) + "}"
         if dst is None:
-            out.append("Object.assign(window.%s = window.%s || {}, %s);\n" % (var, var, lit))
+            out.append("Object.assign(window.%s = window.%s || {}, %s);\n" % (var, var, lit2))
         else:
             out.append("(function(m){var o=window.%s = window.%s || {};for(var k in m)"
-                       "o[k.slice(4)]=m[k];})(%s);\n" % (dst, dst, lit))
+                       "o[k.slice(4)]=m[k];})(%s);\n" % (dst, dst, lit2))
+    print("音频外置：%d 个文件，%.2f MB（按需加载）" % (count, total / 1e6))
     return "".join(out)
 
 

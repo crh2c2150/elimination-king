@@ -39,6 +39,9 @@
         #home-screen:not(.hidden) ~ #h2h-bar,
         #home-screen:not(.hidden) ~ #speedo,
         #home-screen:not(.hidden) ~ #status-message,
+        #home-screen:not(.hidden) ~ #kill-feed,
+        #home-screen:not(.hidden) ~ #chat-btn,
+        #home-screen:not(.hidden) ~ #chat-panel,
         #home-screen:not(.hidden) ~ #drift-chip,
         #home-screen:not(.hidden) ~ #final-banner,
         #home-screen:not(.hidden) ~ #final-progress,
@@ -144,7 +147,7 @@
             margin-left: auto; font-size: 0.7rem; font-weight: 800; letter-spacing: 1.5px;
             color: #ffe9b0; background: rgba(0,0,0,0.4);
             border: 1px solid rgba(255,210,87,0.4); border-radius: 999px;
-            padding: 5px 14px;
+            padding: 5px 14px; white-space: nowrap;
         }
         .fh-cr-icon { color: #ffd257; margin-right: 5px; }
         .fh-rank {
@@ -841,6 +844,64 @@
             opacity: 0; transition: opacity 0.35s; text-align: center; max-width: 90vw;
         }
 
+        #kill-feed {
+            position: absolute; top: 68px; right: 10px; z-index: 240;
+            width: min(262px, 52vw); display: none; flex-direction: column; gap: 5px;
+            pointer-events: none;
+        }
+        #kill-feed.on { display: flex; }
+        .kf-item {
+            background: rgba(6,8,16,0.78); border: 1px solid rgba(255,255,255,0.16);
+            border-left: 3px solid #ff5a5a; color: #f2f4ff; font-size: 0.7rem; font-weight: 700;
+            padding: 6px 10px; border-radius: 8px; letter-spacing: 0.5px;
+            backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+            animation: kfIn 0.28s ease-out; transition: opacity 0.4s, transform 0.4s;
+            text-shadow: 0 1px 3px rgba(0,0,0,0.85); line-height: 1.35;
+        }
+        .kf-item.pickup { border-left-color: #ffd257; }
+        .kf-item.you { border-left-color: #4da3ff; }
+        .kf-item.out { opacity: 0; transform: translateX(26px); }
+        @keyframes kfIn { from { opacity: 0; transform: translateX(26px); } to { opacity: 1; transform: none; } }
+
+        #chat-btn {
+            position: absolute; right: 12px; bottom: 168px; z-index: 245;
+            width: 46px; height: 46px; border-radius: 50%;
+            background: rgba(6,8,16,0.8); border: 2px solid rgba(255,255,255,0.28);
+            color: #fff; font-size: 1.15rem; display: flex; align-items: center; justify-content: center;
+            backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+            box-shadow: 0 4px 16px rgba(0,0,0,0.45); cursor: pointer; user-select: none;
+        }
+        #chat-btn.has-new { border-color: #ffd257; box-shadow: 0 0 16px rgba(255,210,87,0.65); }
+        #chat-panel {
+            position: absolute; right: 12px; bottom: 224px; z-index: 246;
+            width: min(330px, 78vw); display: none; flex-direction: column;
+            background: rgba(6,8,16,0.86); border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 12px; overflow: hidden;
+            backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+            box-shadow: 0 8px 28px rgba(0,0,0,0.5);
+        }
+        #chat-panel.open { display: flex; }
+        #chat-log {
+            height: 168px; overflow-y: auto; padding: 8px 10px;
+            font-size: 0.74rem; line-height: 1.5; color: #e8ecff;
+            scrollbar-width: thin;
+        }
+        #chat-log .cm { margin-bottom: 3px; word-break: break-all; }
+        #chat-log .cm b { color: #ffd257; font-weight: 800; }
+        #chat-log .cm.self b { color: #7fd4ff; }
+        #chat-log .cm.sys { color: rgba(255,255,255,0.5); font-style: italic; }
+        #chat-input-row { display: flex; gap: 6px; padding: 7px; border-top: 1px solid rgba(255,255,255,0.14); }
+        #chat-input {
+            flex: 1; min-width: 0; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 8px; color: #fff; font-size: 0.78rem; padding: 7px 9px; outline: none;
+        }
+        #chat-input::placeholder { color: rgba(255,255,255,0.42); }
+        #chat-send {
+            background: linear-gradient(135deg, #ffd257, #ff7a3c); color: #241103;
+            font-size: 0.76rem; font-weight: 900; border-radius: 8px; padding: 0 13px;
+            display: flex; align-items: center; cursor: pointer;
+        }
+
         #h2h-countdown {
             position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%);
             color: #ffaa00; font-size: clamp(3.8rem, 18vw, 7rem); font-weight: 900;
@@ -1194,7 +1255,7 @@
                 <span class="fh-player-name">HORIZON DRIVER</span>
                 <span class="fh-player-tag">赛事等级 <b id="fh-player-lv">Lv.1</b></span>
             </div>
-            <div class="fh-cr"><span class="fh-cr-icon">◆</span><span id="fh-cr-num">0</span> CR</div>
+            <div class="fh-cr"><span class="fh-cr-icon">◆</span><span id="fh-cr-num">0</span> 地平线点数</div>
             <div class="fh-rank" id="fh-rank" title="排位赛段位"><span class="fh-rank-icon">🏅</span><span id="fh-rank-txt">青铜 1200</span></div>
         </div>
         <div class="fh-badge">HORIZON FESTIVAL · 淘汰之王赛事</div>
@@ -1240,7 +1301,7 @@
             <div class="menu-sec">进度 · 奖励</div>
             <div class="menu-btn primary" id="menu-level">
                 <span class="icon">🗺️</span>
-                <div class="btn-content">关卡挑战 · 100关<span class="btn-sub">CAMPAIGN · 过关赢CR换皮肤</span></div>
+                <div class="btn-content">关卡挑战 · 100关<span class="btn-sub">CAMPAIGN · 过关赢点数换皮肤</span></div>
             </div>
             <div class="menu-btn" id="menu-more">
                 <span class="icon">➕</span>
@@ -1271,7 +1332,7 @@
                 </div>
                 <div class="menu-btn" id="menu-shop">
                     <span class="icon">🛍️</span>
-                    <div class="btn-content">积分商城<span class="btn-sub">SHOP · CR兑换车漆皮肤</span></div>
+                    <div class="btn-content">积分商城<span class="btn-sub">SHOP · 点数兑换车漆皮肤</span></div>
                 </div>
                 <div class="menu-btn" id="menu-lottery">
                     <span class="icon">🎰</span>
@@ -1310,11 +1371,11 @@
             <div class="fh-news-viewport"><div class="fh-news-roll">
                 <span class="js-season">☀ 夏季 · 炎热嘉年华进行中</span>
                 <span>🚗 新赛车包上线：红牛 RB17 闪亮登场</span>
-                <span class="js-weekend">💰 周末双倍 CR 活动开启</span>
+                <span class="js-weekend">💰 周末双倍点数活动开启</span>
                 <span>🏁 淘汰之王排位赛季倒计时</span>
                 <span class="js-season">☀ 夏季 · 炎热嘉年华进行中</span>
                 <span>🚗 新赛车包上线：红牛 RB17 闪亮登场</span>
-                <span class="js-weekend">💰 周末双倍 CR 活动开启</span>
+                <span class="js-weekend">💰 周末双倍点数活动开启</span>
                 <span>🏁 淘汰之王排位赛季倒计时</span>
             </div></div>
         </div>
@@ -1328,9 +1389,9 @@
                 <span>🗺️ 关卡挑战 · 100关 Campaign</span>
                 <button class="gm-close" onclick="this.parentElement.parentElement.classList.remove('open')">✕</button>
             </div>
-            <div class="gm-sub">已解锁 <b id="lv-unlocked">1</b> / 100 · 持有 <b id="lv-credits">0</b> CR</div>
+            <div class="gm-sub">已解锁 <b id="lv-unlocked">1</b> / 100 · 持有 <b id="lv-credits">0</b> 地平线点数</div>
             <div id="level-grid"></div>
-            <div class="gm-hint">🏁 每关按类型给出目标：航点冲刺 / 限时穿越 / 漂移积分 / 极速达成 · 过关奖励 CR 与经验</div>
+            <div class="gm-hint">🏁 每关按类型给出目标：航点冲刺 / 限时穿越 / 漂移积分 / 极速达成 · 过关奖励地平线点数与经验</div>
         </div>
 
         <div class="game-menu" id="shop-panel">
@@ -1338,7 +1399,7 @@
                 <span>🛍️ 积分商城 · 车漆皮肤</span>
                 <button class="gm-close" onclick="this.parentElement.parentElement.classList.remove('open')">✕</button>
             </div>
-            <div class="gm-sub">持有 <b id="shop-credits">0</b> CR · 过关/漂移/比赛均可赚取</div>
+            <div class="gm-sub">持有 <b id="shop-credits">0</b> 地平线点数 · 过关/漂移/比赛均可赚取</div>
             <div id="shop-list"></div>
         </div>
 
@@ -1347,11 +1408,11 @@
                 <span>🎰 幸运抽奖 · 抽到哪关挑战哪关</span>
                 <button class="gm-close" onclick="this.parentElement.parentElement.classList.remove('open')">✕</button>
             </div>
-            <div class="gm-sub">每次 <b>500 CR</b> · 持有 <b id="lot-credits">0</b> CR</div>
+            <div class="gm-sub">每次 <b>500 点数</b> · 持有 <b id="lot-credits">0</b> 地平线点数</div>
             <canvas id="lot-canvas" width="300" height="300"></canvas>
             <div id="lot-result">转动转盘，随机落在 1~100 任意关卡直接开打（无视解锁进度）</div>
             <button class="menu-btn primary" id="lot-spin" style="max-width:320px;margin:10px auto 0;">
-                <span class="icon">🎲</span><div class="btn-content">开始抽奖 · 500 CR</div>
+                <span class="icon">🎲</span><div class="btn-content">开始抽奖 · 500 点数</div>
             </button>
         </div>
 
@@ -1536,6 +1597,17 @@
     </div>
 
     <div id="status-message">淘汰之王</div>
+
+    <div id="kill-feed"></div>
+
+    <div id="chat-btn" title="聊天">💬</div>
+    <div id="chat-panel">
+        <div id="chat-log"></div>
+        <div id="chat-input-row">
+            <input type="text" id="chat-input" maxlength="120" placeholder="输入消息，回车发送">
+            <div id="chat-send">发送</div>
+        </div>
+    </div>
 
     <div id="drift-chip">🔥 DRIFT <b>0</b></div>
 
