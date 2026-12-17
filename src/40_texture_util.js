@@ -90,7 +90,7 @@
             }
             var PHOTO_TEX_CACHE = {};
             function makePhotoTex(key, targetLum, rep, gray, res) {
-                var R = res || 256;
+                var R = res || 512;
                 var ck = key + '|' + targetLum + '|' + (rep ? rep[0] + 'x' + rep[1] : '') + '|' + (gray ? 1 : 0) + '|' + R;
                 var hit = PHOTO_TEX_CACHE[ck];
                 if (hit) return hit;
@@ -114,7 +114,7 @@
                     }
                     g.putImageData(id, 0, 0);
                     var t = new THREE.CanvasTexture(c);
-                    t.anisotropy = 8;
+                    t.anisotropy = 16;
                     if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep[0], rep[1]); }
                     PHOTO_TEX_CACHE[ck] = t;
                     return t;
@@ -158,7 +158,7 @@
                 var t = new THREE.Texture(img);
                 t.wrapS = t.wrapT = THREE.RepeatWrapping;
                 t.repeat.set(repX || 1, repY === undefined ? (repX || 1) : repY);
-                t.anisotropy = 8;
+                t.anisotropy = 16;
                 t.needsUpdate = true;
                 _rawTexCache[key] = t;
                 return t;

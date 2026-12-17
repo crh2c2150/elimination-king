@@ -53,6 +53,10 @@
                         for (var di = 0; di < jobs.length; di++) d[jobs[di][0]] = res[di] ? w15decode(res[di], jobs[di][2], jobs[di][3]) : null;
                         W15h = d.H; W15t = d.T; W15d = d.D;
                         W15r = d.R; W15m = d.M; W15k = d.K; W17hz = d.Z;
+                        for (var hi = 0; hi < W15h.length; hi++) {
+                            var hv = W15h[hi];
+                            W15h[hi] = hv <= 600 ? (hv * 0.5) : (300 + (hv - 600) * 0.85);
+                        }
                         W15_H = W15_T = W15_D = W15_R = W15_M = W15_K = W17_HZ = '';
                     });
                 });
@@ -662,7 +666,7 @@
                 suspension: 0, suspensionVel: 0,
                 wheelSpin: 0, engineRPM: 0, gear: 1, slip: 0,
                 steerInput: 0, drift: 0, driftYaw: 0, driftScore: 0, driftWasOn: false,
-                gravity: 28,
+                gravity: 30,
                 precheckSlope: 0, precheckWarning: false
             };
 
@@ -670,9 +674,9 @@
             var drops = [];
 
             var zone = {
-                cx: 0, cz: 0, radius: WORLD_SIZE * 0.85, targetRadius: WORLD_SIZE * 0.85,
-                shrinkRate: 5, stage: 1, maxStage: 4,
-                stageTimer: 0, stageDuration: 40,
+                cx: 0, cz: 0, radius: WORLD_SIZE * 0.45, targetRadius: WORLD_SIZE * 0.45,
+                shrinkRate: 45, stage: 1, maxStage: 5,
+                stageTimer: 0, stageDuration: 30,
                 active: true, outsideTimeLeft: OUTSIDE_LIMIT
             };
 
@@ -685,9 +689,10 @@
             var h2h = {
                 active: false, countdownActive: false, countdownStart: 0,
                 countdownDuration: 5, opponent: null, tx: 0, tz: 0,
-                startTime: 0, timeout: 30,
+                startTime: 0, timeout: 75,
                 playerStartDist: 1, oppStartDist: 1,
-                playerLockX: 0, playerLockZ: 0, oppLockX: 0, oppLockZ: 0
+                playerLockX: 0, playerLockZ: 0, oppLockX: 0, oppLockZ: 0,
+                cps: [], pCp: 0, oCp: 0, totalLen: 1, segLens: []
             };
 
             var gameActive = false;
@@ -783,11 +788,31 @@
                 showMsg(msg, 4000);
             }
 
+            function crMul() {
+                var d = new Date().getDay();
+                return (d === 0 || d === 6) ? 2 : 1;
+            }
+            function seasonInfo() {
+                var m = new Date().getMonth();
+                var icon, name;
+                if (m === 11 || m < 2) { icon = '❄'; name = '冬季 · 冰雪庆典'; }
+                else if (m < 5) { icon = '🌸'; name = '春季 · 花海拉力'; }
+                else if (m < 8) { icon = '☀'; name = '夏季 · 炎热嘉年华'; }
+                else { icon = '🍂'; name = '秋季 · 枫叶巡回'; }
+                return { icon: icon, name: name };
+            }
             function refreshHomeStats() {
                 var set = function(id, v) {
                     var el = document.getElementById(id);
                     if (el) el.textContent = v;
                 };
+                var sInf = seasonInfo();
+                set('fh-season-name', sInf.name);
+                var sNews = document.querySelectorAll('.js-season');
+                for (var si = 0; si < sNews.length; si++) sNews[si].textContent = sInf.icon + ' ' + sInf.name + '进行中';
+                var wkNews = document.querySelectorAll('.js-weekend');
+                var wkTxt = crMul() > 1 ? '💰 周末双倍 CR 生效中：全场 ×2！' : '💰 周末双倍 CR：周六周日全场 ×2';
+                for (var wi = 0; wi < wkNews.length; wi++) wkNews[wi].textContent = wkTxt;
                 set('fh-player-lv', 'Lv.' + career.level);
                 set('fh-cr-num', career.credits.toLocaleString());
                 set('fh-stat-races', career.races);
@@ -831,7 +856,7 @@
             }
 
             var dayProgress = 0.35;
-            var daySpeed = 0.003;
+            var daySpeed = 0.0018;
 
             var keys = { accel: false, brake: false, left: false, right: false, handbrake: false };
 
@@ -1496,13 +1521,14 @@
                 var reward = 0;
                 if (win) {
                     reward = g.reward;
-                    career.credits += reward;
+                    var rw1 = reward * crMul();
+                    career.credits += rw1;
                     if (g.n && g.n >= (career.levelMax || 1)) career.levelMax = Math.min(LEVEL_TOTAL, g.n + 1);
                     addCareerXp(25 + Math.min(60, Math.floor((g.n || 10) / 2)));
                     saveCareer();
                     refreshHomeStats();
                     clearMission();
-                    showMsg('🏁 关卡通过！+' + reward + ' CR', 5000);
+                    showMsg('🏁 关卡通过！+' + rw1 + ' CR' + (rw1 > reward ? '（周末双倍）' : ''), 5000);
                     playSfx('victory', 0.9);
                 } else {
                     if (g.n > 0) {
@@ -1619,22 +1645,22 @@
 
             var SHOP_SKINS = [
                 { id: 'crimson',  name: '烈焰红',   color: '#e02424', price: 600,  pattern: 'flame_paint' },
-                { id: 'ocean',    name: '深海蓝',   color: '#1f5fd0', price: 600,  pattern: null },
+                { id: 'ocean',    name: '深海蓝',   color: '#1f5fd0', price: 600,  pattern: 'race_stripes' },
                 { id: 'venom',    name: '毒液绿',   color: '#28d06a', price: 800,  pattern: 'race_stripes' },
-                { id: 'sunset',   name: '落日橙',   color: '#ff7a1a', price: 700,  pattern: null },
-                { id: 'ghost',    name: '幽灵白',   color: '#f2f4f8', price: 600,  pattern: null },
-                { id: 'midnight', name: '午夜紫',   color: '#7a2fd0', price: 900,  pattern: null },
+                { id: 'sunset',   name: '落日橙',   color: '#ff7a1a', price: 700,  pattern: 'flame_paint' },
+                { id: 'ghost',    name: '幽灵白',   color: '#f2f4f8', price: 600,  pattern: 'carbon_fiber' },
+                { id: 'midnight', name: '午夜紫',   color: '#7a2fd0', price: 900,  pattern: 'camo_craft' },
                 { id: 'gold',     name: '鎏金',     color: '#e8b53a', price: 1500, pattern: 'race_stripes' },
                 { id: 'camo',     name: '丛林迷彩', color: '#5a7a3a', price: 1200, pattern: 'camo_craft' },
                 { id: 'flame',    name: '烈焰纹',   color: '#d04a10', price: 1600, pattern: 'flame_paint' },
-                { id: 'mono',     name: '哑光黑',   color: '#26282e', price: 1000, pattern: null },
+                { id: 'mono',     name: '哑光黑',   color: '#26282e', price: 1000, pattern: 'carbon_fiber' },
                 { id: 'ice',      name: '冰晶白',   color: '#cfe6ff', price: 1000, pattern: 'race_stripes' },
-                { id: 'rose',     name: '玫瑰金',   color: '#e08a9a', price: 1300, pattern: null },
+                { id: 'rose',     name: '玫瑰金',   color: '#e08a9a', price: 1300, pattern: 'race_stripes' },
                 { id: 'violet',   name: '电光紫',   color: '#b03ae0', price: 1400, pattern: 'flame_paint' },
                 { id: 'sand',     name: '沙漠黄',   color: '#d0a040', price: 700,  pattern: 'camo_craft' },
-                { id: 'jade',     name: '翡翠绿',   color: '#20b090', price: 1100, pattern: null },
+                { id: 'jade',     name: '翡翠绿',   color: '#20b090', price: 1100, pattern: 'camo_craft' },
                 { id: 'blood',    name: '暗夜红',   color: '#8a1020', price: 1200, pattern: 'race_stripes' },
-                { id: 'sky',      name: '天空蓝',   color: '#5ab0f0', price: 800,  pattern: null },
+                { id: 'sky',      name: '天空蓝',   color: '#5ab0f0', price: 800,  pattern: 'race_stripes' },
                 { id: 'carbon',   name: '碳纤黑',   color: '#1a1c22', price: 2000, pattern: 'camo_craft' },
                 { id: 'aurora',   name: '极光',     color: '#50e0c0', price: 2500, pattern: 'flame_paint' },
                 { id: 'horizon',  name: '地平线限定', color: '#ff4a00', price: 5000, pattern: 'race_stripes' }
@@ -1656,7 +1682,11 @@
                     var btn = isEq ? '<button class="skin-btn equipped" disabled>✓ 已装备</button>'
                         : has ? '<button class="skin-btn owned" data-skin="' + s.id + '" data-act="equip">装备</button>'
                         : '<button class="skin-btn" data-skin="' + s.id + '" data-act="buy">' + s.price + ' CR</button>';
-                    html += '<div class="skin-card"><div class="skin-sw" style="background:' + s.color + ';"></div>' +
+                    var swCss = 'background:' + s.color + ';';
+                    if (s.pattern && typeof TEX_B64 !== 'undefined' && TEX_B64[s.pattern]) {
+                        swCss += 'background-image:url(' + TEX_B64[s.pattern] + ');background-size:cover;background-blend-mode:overlay;';
+                    }
+                    html += '<div class="skin-card"><div class="skin-sw" style="' + swCss + '"></div>' +
                         '<div class="skin-name">' + s.name + '</div>' +
                         '<div class="skin-price">' + (has ? '已拥有' : s.price + ' CR') + '</div>' + btn + '</div>';
                 }
@@ -1705,6 +1735,17 @@
                 document.getElementById('lottery-panel').classList.add('open');
                 playSfx('ui', 0.5);
             }
+
+            (function() {
+                var moreBtn = document.getElementById('menu-more');
+                if (!moreBtn) return;
+                moreBtn.addEventListener('click', function() {
+                    var m = document.getElementById('more-menu');
+                    var open = m.classList.toggle('open');
+                    moreBtn.classList.toggle('open', open);
+                    playSfx('ui', 0.5);
+                });
+            })();
 
             document.getElementById('menu-timer').addEventListener('click', function() { startChallenge('time'); });
             document.getElementById('menu-drag').addEventListener('click', function() { startChallenge('drag'); });
@@ -1905,8 +1946,9 @@
                     gameFinished = false;
 
                     zone.cx = 0; zone.cz = 0;
-                    zone.radius = WORLD_SIZE * 0.85;
-                    zone.targetRadius = WORLD_SIZE * 0.85;
+                    zone.radius = WORLD_SIZE * 0.45;
+                    zone.targetRadius = WORLD_SIZE * 0.45;
+                    zone.shrinkRate = 45;
                     zone.stage = 1;
                     zone.stageTimer = 0;
                     zone.active = true;
@@ -2553,10 +2595,11 @@
                 var bar = document.getElementById('h2h-bar');
                 if (bar) bar.classList.remove('active');
                 if (win) {
-                    career.credits += 300;
+                    var rwD = 300 * crMul();
+                    career.credits += rwD;
                     addCareerXp(20);
                     saveCareer();
-                    showMsg('🏆 单挑获胜！+300 CR', 4000);
+                    showMsg('🏆 单挑获胜！+' + rwD + ' CR' + (rwD > 300 ? '（周末双倍）' : ''), 4000);
                     playSfx('victory', 0.9);
                     broadcastToPeers({ type: 'duelEnd', peerId: myPeerId, name: player.plate || '对手' });
                 } else {
@@ -3041,10 +3084,11 @@
                         var dEl2 = document.getElementById('drift-chip');
                         if (dEl2) dEl2.classList.remove('on');
                         if (pts >= 25) {
-                            career.credits += pts;
+                            var ptsW = pts * crMul();
+                            career.credits += ptsW;
                             addCareerXp(Math.min(40, Math.floor(pts / 25)));
                             saveCareer();
-                            showMsg('🔥 漂移 +' + pts + ' CR', 1600);
+                            showMsg('🔥 漂移 +' + ptsW + ' CR' + (ptsW > pts ? '（周末双倍）' : ''), 1600);
                         }
                     }
 
@@ -3070,10 +3114,10 @@
                     }
 
                     if (slopeNow > 0.02 && player.speed > 0) {
-                        player.speed -= slopeNow * 1.05 * dt * 60;
+                        player.speed -= slopeNow * 2.1 * dt * 60;
                         if (player.speed < 0) player.speed = 0;
                     } else if (slopeNow < -0.02) {
-                        player.speed -= slopeNow * 0.85 * dt * 60;
+                        player.speed -= slopeNow * 1.35 * dt * 60;
                     }
 
                     player.speed -= SIM.dragDecel(player.speed) * dt;
@@ -3105,9 +3149,10 @@
                     );
                     var dropRate = (h - hNext) / Math.max(0.01, player.speed * dt * 1.25);
 
-                    if (player.speed > 45 && dropRate > 0.4) {
+                    if (player.speed > 36 && dropRate > 0.28 &&
+                        Math.random() < Math.min(0.95, 0.3 + (dropRate - 0.28) * 1.8)) {
                         player.airborne = true;
-                        player.vy = player.speed * Math.max(0.05, -slopeNow) * 0.5 + Math.random() * 2;
+                        player.vy = player.speed * Math.max(0.07, -slopeNow) * 0.62 + Math.random() * 2.5;
                         player.airborneTime = 0;
                     }
                 }
@@ -3218,7 +3263,9 @@
                     else if (speedFrac < gLo - 0.02 && player.gear > 1) player.gearTq = 0.45;
                 } else {
                     player.engineRPM = 1000 + speedFrac * 6000;
-                    player.gear = Math.min(6, Math.floor(speedFrac * 6) + 1);
+                    if (!(player.gear >= 1)) player.gear = 1;
+                    if (speedFrac > player.gear / 6 + 0.03 && player.gear < 6) player.gear++;
+                    else if (speedFrac < (player.gear - 1) / 6 - 0.03 && player.gear > 1) player.gear--;
                     player.gearTq = 1;
                 }
                 player.wheelSpin += player.speed * dt * 0.1;
@@ -3478,10 +3525,30 @@
                 player.speed = 0;
                 opp.speed = 0;
 
-                var angle = Math.random() * Math.PI * 2;
-                var dist = 90 + Math.random() * 140;
-                h2h.tx = zone.cx + Math.cos(angle) * dist;
-                h2h.tz = zone.cz + Math.sin(angle) * dist;
+                var cps = [];
+                var rx0 = player.x, rz0 = player.z;
+                var rHead = Math.random() * Math.PI * 2;
+                for (var ci = 0; ci < 5; ci++) {
+                    rHead += (Math.random() - 0.5) * 1.1;
+                    var seg = 250 + Math.random() * 150;
+                    rx0 = wrapPos(rx0 + Math.sin(rHead) * seg);
+                    rz0 = wrapPos(rz0 + Math.cos(rHead) * seg);
+                    cps.push({ x: rx0, z: rz0 });
+                }
+                h2h.cps = cps;
+                h2h.pCp = 0;
+                h2h.oCp = 0;
+                var tl = 0, sl = [];
+                for (var cj = 0; cj < cps.length - 1; cj++) {
+                    var sx = cps[cj + 1].x - cps[cj].x, sz = cps[cj + 1].z - cps[cj].z;
+                    var sg = Math.max(50, Math.sqrt(sx * sx + sz * sz));
+                    sl.push(sg);
+                    tl += sg;
+                }
+                h2h.segLens = sl;
+                h2h.totalLen = Math.max(1, tl);
+                h2h.tx = cps[0].x;
+                h2h.tz = cps[0].z;
 
                 var dx = h2h.tx - player.x;
                 var dz = h2h.tz - player.z;
@@ -3551,47 +3618,80 @@
                 document.getElementById('h2h-opp-name').textContent = h2h.opponent.name;
                 document.getElementById('h2h-player-fill').style.width = '0%';
                 document.getElementById('h2h-opp-fill').style.width = '0%';
-                document.getElementById('h2h-player-dist').textContent = Math.round(h2h.playerStartDist) + 'm';
-                document.getElementById('h2h-opp-dist').textContent = Math.round(h2h.oppStartDist) + 'm';
-                showMsg('🚀 冲! 冲向目标!', 1500);
+                document.getElementById('h2h-player-dist').textContent = '0/' + (h2h.cps.length - 1);
+                document.getElementById('h2h-opp-dist').textContent = '0/' + (h2h.cps.length - 1);
+                showMsg('🏁 单挑：依次过 ' + (h2h.cps.length - 1) + ' 个标志点，最后冲线！', 2600);
             }
 
+            function h2hPathLen(idx) {
+                var l = 0;
+                for (var i = 0; i < idx && i < h2h.segLens.length; i++) l += h2h.segLens[i];
+                return l;
+            }
             function updateH2H(dt) {
                 if (!h2h.active) return;
                 var opp = h2h.opponent;
-                var pdx = player.x - h2h.tx;
-                var pdz = player.z - h2h.tz;
-                var pDist = Math.sqrt(pdx * pdx + pdz * pdz);
-                var odx = opp.x - h2h.tx;
-                var odz = opp.z - h2h.tz;
-                var oDist = Math.sqrt(odx * odx + odz * odz);
+                var cps = h2h.cps;
+                if (!cps.length) { endH2H(true); return; }
 
-                var pProg = Math.max(0, 1 - pDist / h2h.playerStartDist) * 100;
-                var oProg = Math.max(0, 1 - oDist / h2h.oppStartDist) * 100;
+                if (h2h.pCp < cps.length) {
+                    var pdx0 = player.x - cps[h2h.pCp].x;
+                    var pdz0 = player.z - cps[h2h.pCp].z;
+                    if (pdx0 * pdx0 + pdz0 * pdz0 < 2025) {
+                        h2h.pCp++;
+                        if (h2h.pCp >= cps.length) { endH2H(true); return; }
+                        h2h.tx = cps[h2h.pCp].x;
+                        h2h.tz = cps[h2h.pCp].z;
+                        showMsg(h2h.pCp >= cps.length - 1 ? '🏁 最后冲线！' : '✅ 标志点 ' + h2h.pCp + '/' + (cps.length - 1), 1300);
+                        playSfx('checkpoint', 0.8);
+                    }
+                }
+                if (h2h.oCp < cps.length) {
+                    var odx0 = opp.x - cps[h2h.oCp].x;
+                    var odz0 = opp.z - cps[h2h.oCp].z;
+                    if (odx0 * odx0 + odz0 * odz0 < 2025) {
+                        h2h.oCp++;
+                        if (h2h.oCp >= cps.length) { endH2H(false); return; }
+                    }
+                }
+
+                var pIdx = Math.min(h2h.pCp, cps.length - 1);
+                var pSeg = h2h.pCp < cps.length ? h2h.segLens[Math.min(h2h.pCp, h2h.segLens.length - 1)] : 1;
+                var pdx = player.x - cps[pIdx].x;
+                var pdz = player.z - cps[pIdx].z;
+                var pToNext = Math.sqrt(pdx * pdx + pdz * pdz);
+                var pProg = (h2hPathLen(h2h.pCp) + Math.max(0, pSeg - pToNext)) / h2h.totalLen * 100;
+
+                var oIdx = Math.min(h2h.oCp, cps.length - 1);
+                var oSeg = h2h.oCp < cps.length ? h2h.segLens[Math.min(h2h.oCp, h2h.segLens.length - 1)] : 1;
+                var odx = opp.x - cps[oIdx].x;
+                var odz = opp.z - cps[oIdx].z;
+                var oToNext = Math.sqrt(odx * odx + odz * odz);
+                var oProg = (h2hPathLen(h2h.oCp) + Math.max(0, oSeg - oToNext)) / h2h.totalLen * 100;
+
                 document.getElementById('h2h-player-fill').style.width = Math.min(100, pProg) + '%';
                 document.getElementById('h2h-opp-fill').style.width = Math.min(100, oProg) + '%';
-                document.getElementById('h2h-player-dist').textContent = Math.round(pDist) + 'm';
-                document.getElementById('h2h-opp-dist').textContent = Math.round(oDist) + 'm';
+                document.getElementById('h2h-player-dist').textContent = h2h.pCp + '/' + (cps.length - 1);
+                document.getElementById('h2h-opp-dist').textContent = h2h.oCp + '/' + (cps.length - 1);
 
-                var dx = h2h.tx - opp.x;
-                var dz = h2h.tz - opp.z;
+                var tgt = cps[oIdx];
+                var dx = tgt.x - opp.x;
+                var dz = tgt.z - opp.z;
                 var dtt = Math.sqrt(dx * dx + dz * dz);
                 if (dtt > 5) {
-                    opp.speed = Math.min(opp.maxSpeed * 0.75, opp.speed + opp.accel * dt * 24);
+                    opp.speed = Math.min(opp.maxSpeed * 0.8, opp.speed + opp.accel * dt * 24);
                     var ta = Math.atan2(dx, dz);
                     var diff = ta - opp.angle;
                     while (diff > Math.PI) diff -= Math.PI * 2;
                     while (diff < -Math.PI) diff += Math.PI * 2;
-                    opp.angle += diff * 0.05;
+                    opp.angle += diff * 0.07;
                     opp.x += Math.sin(opp.angle) * opp.speed * dt * 1.2;
                     opp.z += Math.cos(opp.angle) * opp.speed * dt * 1.2;
                     opp.y = groundH(opp.x, opp.z);
                 }
 
-                if (pDist < 7) { endH2H(true); return; }
-                if (oDist < 7) { endH2H(false); return; }
                 if ((performance.now() - h2h.startTime) / 1000 > h2h.timeout) {
-                    endH2H(pDist <= oDist);
+                    endH2H(pProg >= oProg);
                 }
             }
 
@@ -3607,7 +3707,7 @@
                         opp.alive = false;
                         aliveCount--;
                         updateAliveUI();
-                        career.kills++; career.credits += 800; addCareerXp(40);
+                        career.kills++; career.credits += 800 * crMul(); addCareerXp(40);
                         matchKills++;
                     }
                     var newLv = Math.min(15, Math.max(player.level + 1, opp ? opp.level : player.level));
@@ -3668,9 +3768,9 @@
                     finalShowdown.finished = true;
                     gameActive = false;
                     gameFinished = true;
-                    career.wins++; career.credits += 5000; addCareerXp(120);
+                    career.wins++; career.credits += 5000 * crMul(); addCareerXp(120);
                     refreshHomeStats();
-                    showMsg('🏆 冠军! 你是淘汰之王!', 5000);
+                    showMsg('🏆 冠军! 你是淘汰之王!' + (crMul() > 1 ? '（周末双倍CR）' : ''), 5000);
                     applyRankedResult(true, matchKills);
                     return;
                 }
@@ -3701,9 +3801,9 @@
                 if (aliveCount <= 1 && player.alive) {
                     gameActive = false;
                     gameFinished = true;
-                    career.wins++; career.credits += 5000; addCareerXp(120);
+                    career.wins++; career.credits += 5000 * crMul(); addCareerXp(120);
                     refreshHomeStats();
-                    showMsg('🏆 你是淘汰之王!', 5000);
+                    showMsg('🏆 你是淘汰之王!' + (crMul() > 1 ? '（周末双倍CR）' : ''), 5000);
                     playSfx('win', 0.9);
                     applyRankedResult(true, matchKills);
                     return;
@@ -3723,10 +3823,12 @@
                     zone.stage++;
                     zone.stageTimer = 0;
                     zone.targetRadius = zone.radius * (0.55 + Math.random() * 0.1);
+                    zone.shrinkRate = Math.max(15, (zone.radius - zone.targetRadius) / (zone.stageDuration * 0.9));
                     var maxOff = (zone.radius - zone.targetRadius) * 0.9;
                     zone.cx += (Math.random() - 0.5) * maxOff * 2;
                     zone.cz += (Math.random() - 0.5) * maxOff * 2;
                     showMsg('⚠️ 缩圈 第 ' + zone.stage + ' 阶段', 2000);
+                    playSfx('thunder', 0.5);
                 }
 
                 if (zone.radius > zone.targetRadius) {
@@ -3751,8 +3853,16 @@
                     }
                 } else {
                     zone.outsideTimeLeft = OUTSIDE_LIMIT;
-                    zv.textContent = zone.stage < zone.maxStage ? '安全' : '决赛圈';
-                    zv.style.color = '#ffaa00';
+                    if (zone.stage >= zone.maxStage) {
+                        zv.textContent = '决赛圈';
+                        zv.style.color = '#ffaa00';
+                    } else if (zone.radius > zone.targetRadius + 1) {
+                        zv.textContent = '缩圈中';
+                        zv.style.color = '#ff7700';
+                    } else {
+                        zv.textContent = Math.ceil(zone.stageDuration - zone.stageTimer) + 's';
+                        zv.style.color = '#ffaa00';
+                    }
                 }
 
                 for (var i = 0; i < opponents.length; i++) {
@@ -3770,39 +3880,40 @@
                 checkGameEnd();
             }
 
+            function dayEase(t) {
+                t = t < 0 ? 0 : (t > 1 ? 1 : t);
+                return t * t * (3 - 2 * t);
+            }
             function getDayColors() {
                 var p = dayProgress;
-                var isNight = (p < 0.15 || p > 0.85);
-                var isDawn = (p >= 0.15 && p < 0.3);
-                var isNoon = (p >= 0.3 && p < 0.7);
-                var skyTop, skyMid, skyBot, ground1, ground2, sunColor, sunX, sunY, sunIntensity;
-
-                if (isNight) {
-                    skyTop = '#05051a'; skyMid = '#0a0a25'; skyBot = '#151530';
-                    ground1 = '#0a100a'; ground2 = '#050a05';
-                    sunColor = '#8899cc'; sunX = 0.5; sunY = 0.1; sunIntensity = 0.2;
-                } else if (isDawn) {
-                    var t = (p - 0.15) / 0.15;
-                    skyTop = lerpColor('#0a0a25', '#3a2a4a', t);
-                    skyMid = lerpColor('#151530', '#cc6633', t);
-                    skyBot = lerpColor('#151530', '#ffaa55', t);
-                    ground1 = lerpColor('#0a100a', '#2a2010', t);
-                    ground2 = lerpColor('#050a05', '#150a05', t);
-                    sunColor = '#ff8844'; sunX = 0.2 + t * 0.3; sunY = 0.4 - t * 0.2; sunIntensity = 0.4 + t * 0.4;
-                } else if (isNoon) {
-                    skyTop = '#1a3a6a'; skyMid = '#4a8acc'; skyBot = '#88bbee';
-                    ground1 = '#3a5a2a'; ground2 = '#1a2a1a';
-                    sunColor = '#ffeeaa'; sunX = 0.5; sunY = 0.15; sunIntensity = 1.0;
-                } else {
-                    var t2 = (p - 0.7) / 0.15;
-                    skyTop = lerpColor('#1a3a6a', '#2a1a3a', t2);
-                    skyMid = lerpColor('#4a8acc', '#ff5533', t2);
-                    skyBot = lerpColor('#88bbee', '#ffaa66', t2);
-                    ground1 = lerpColor('#3a5a2a', '#2a1a0a', t2);
-                    ground2 = lerpColor('#1a2a1a', '#0a0505', t2);
-                    sunColor = '#ff6633'; sunX = 0.5 + t2 * 0.3; sunY = 0.15 + t2 * 0.25; sunIntensity = 1.0 - t2 * 0.6;
+                var KN = { t: '#05051a', m: '#0a0a25', b: '#151530', g1: '#0a100a', g2: '#050a05', s: '#8899cc', x: 0.5, y: 0.1, i: 0.2 };
+                var KA = { t: '#3a2a4a', m: '#cc6633', b: '#ffaa55', g1: '#2a2010', g2: '#150a05', s: '#ff8844', x: 0.34, y: 0.3, i: 0.72 };
+                var KD = { t: '#1a3a6a', m: '#4a8acc', b: '#88bbee', g1: '#3a5a2a', g2: '#1a2a1a', s: '#ffeeaa', x: 0.5, y: 0.15, i: 1 };
+                var KS = { t: '#2a1a3a', m: '#ff5533', b: '#ffaa66', g1: '#2a1a0a', g2: '#0a0505', s: '#ff6633', x: 0.74, y: 0.32, i: 0.55 };
+                var a, c, t;
+                if (p < 0.12) { a = KN; c = KN; t = 0; }
+                else if (p < 0.20) { a = KN; c = KA; t = dayEase((p - 0.12) / 0.08); }
+                else if (p < 0.30) { a = KA; c = KD; t = dayEase((p - 0.20) / 0.10); }
+                else if (p < 0.70) { a = KD; c = KD; t = 0; }
+                else if (p < 0.81) { a = KD; c = KS; t = dayEase((p - 0.70) / 0.11); }
+                else if (p < 0.89) { a = KS; c = KN; t = dayEase((p - 0.81) / 0.08); }
+                else { a = KN; c = KN; t = 0; }
+                var skyTop = lerpColor(a.t, c.t, t);
+                var skyMid = lerpColor(a.m, c.m, t);
+                var skyBot = lerpColor(a.b, c.b, t);
+                var ground1 = lerpColor(a.g1, c.g1, t);
+                var ground2 = lerpColor(a.g2, c.g2, t);
+                var sunColor = lerpColor(a.s, c.s, t);
+                var sunX = a.x + (c.x - a.x) * t;
+                var sunY = a.y + (c.y - a.y) * t;
+                var sunIntensity = a.i + (c.i - a.i) * t;
+                if (p >= 0.30 && p < 0.70) {
+                    var nt = (p - 0.30) / 0.40;
+                    var arc = Math.sin(nt * Math.PI);
+                    sunIntensity = 0.94 + 0.06 * arc;
+                    sunY = 0.17 - 0.04 * arc;
+                    sunX = 0.30 + 0.40 * nt;
                 }
-
                 return { skyTop: skyTop, skyMid: skyMid, skyBot: skyBot, ground1: ground1, ground2: ground2,
                     sunColor: sunColor, sunX: sunX, sunY: sunY, sunIntensity: sunIntensity };
             }
@@ -5956,7 +6067,9 @@
                 sky: null, skyTex: null, skyCv: null, skyCx: null, skyTick: 0,
                 amb: null, hemi: null, dir: null,
                 terrain: null, tGeo: null, tPos: null, tCol: null,
-                zoneRing: null, zoneWall: null, zoneNext: null,
+                roads: null, rdPos: null, rdCol: null, rdUv: null, rdNr: null, rdIdx: null,
+                roads2: null, rd2Pos: null, rd2Col: null, rd2Uv: null, rd2Nr: null, rd2Idx: null,
+                zoneRing: null, zoneWall: null, zoneNext: null, cpRings: null,
                 player: null, pshadow: null, opps: [], remotes: [], drops: [], boards: [], blds: [],
                 trunk: null, leaf: [null, null, null]
             };
@@ -6087,10 +6200,11 @@
                 if (_wallTexCache[wkey]) return _wallTexCache[wkey];
                 var skipNorm = /glass_facade|neon_signwall|neon_graffiti/.test(wallTex || '');
                 var skipWin = /glass_facade/.test(wallTex || '');
-                var WS = 256;
+                var WS = 512;
                 var c = document.createElement('canvas'); c.width = WS; c.height = WS;
                 var g = c.getContext('2d');
                 g.scale(WS / 128, WS / 128);
+                g.imageSmoothingQuality = 'high';
                 var base = '#9aa0a8';
                 if (style === 'brick') base = '#a8705a';
                 else if (style === 'plaster') base = '#d8d2c4';
@@ -6145,8 +6259,12 @@
                         }
                     }
                 }
+                g.strokeStyle = 'rgba(0,0,0,0.30)';
+                g.lineWidth = 0.7;
+                g.strokeRect(0.35, 0.35, 127.3, 127.3);
                 var t = new THREE.CanvasTexture(c);
                 t.wrapS = t.wrapT = THREE.RepeatWrapping;
+                t.anisotropy = 16;
                 _wallTexCache[wkey] = t;
                 return t;
             }
@@ -6183,7 +6301,8 @@
                 var seed = carSeed(config);
                 var plateText = sanitizePlate(plateOverride) || SET.plate || ('FH·' + (config.lv || 7));
                 var key = color + '|' + (config.bodyW || 2) + '|' + (config.bodyL || 4.5) + '|' + (config.spoiler ? 's' : '') +
- '|' + seed + '|' + plateText + '|' + (config.roofStyle || '') + '|' + (hiRes ? 'H' : 'S');
+ '|' + seed + '|' + plateText + '|' + (config.roofStyle || '') + '|' + (hiRes ? 'H' : 'S') +
+ '|' + (patternOverride === undefined ? 'r' : (patternOverride || 'n'));
                 if (_carTexCache[key]) return _carTexCache[key];
                 var SS = hiRes ? 4 : 2;
                 var W2 = 256, H2 = 128;
@@ -6211,7 +6330,7 @@
                         : ((seed >>> 11) % 3 === 0 ? 'race_stripes' : null)));
                     var ovi = ovk ? getTexImg(ovk) : null;
                     if (ovi) {
-                        g.save(); g.globalAlpha = 0.36;
+                        g.save(); g.globalAlpha = 0.55;
                         g.drawImage(ovi, 0, 0, W2, H2);
                         g.restore();
                     }
@@ -6444,10 +6563,10 @@
             function buildingWallTex(b) {
                 var t = makeWallTexture(b.style || 'modern', b.wallTex);
                 if (!t) return t;
-                if (b.wallTex && getTexImg(b.wallTex)) return t;
                 var nt = t.clone();
                 nt.needsUpdate = true;
-                nt.repeat.set(Math.max(1, Math.round((b.w || 10) / 9)), Math.max(1, Math.round((b.h || 10) / 13)));
+                nt.repeat.set(Math.max(1, Math.round((b.w || 10) / (b.wallTex && getTexImg(b.wallTex) ? 14 : 9))),
+                              Math.max(1, Math.round((b.h || 10) / 13)));
                 return nt;
             }
 
@@ -7772,10 +7891,57 @@
                     T3.terrain.receiveShadow = true;
                     threeScene.add(T3.terrain);
 
+                    var rg = new THREE.BufferGeometry();
+                    rg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ROAD_MAXQ * 12), 3));
+                    rg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(ROAD_MAXQ * 12), 3));
+                    rg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(ROAD_MAXQ * 8), 2));
+                    rg.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(ROAD_MAXQ * 12), 3));
+                    rg.setIndex(new THREE.BufferAttribute(new Uint16Array(ROAD_MAXQ * 6), 1));
+                    rg.setDrawRange(0, 0);
+                    T3.rdPos = rg.attributes.position;
+                    T3.rdCol = rg.attributes.color;
+                    T3.rdUv = rg.attributes.uv;
+                    T3.rdNr = rg.attributes.normal;
+                    T3.rdIdx = rg.index;
+                    T3.roads = new THREE.Mesh(rg, new THREE.MeshLambertMaterial({
+                        map: roadTexture(), vertexColors: true,
+                        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4
+                    }));
+                    T3.roads.frustumCulled = false;
+                    T3.roads.receiveShadow = true;
+                    threeScene.add(T3.roads);
+
+                    var rg2 = new THREE.BufferGeometry();
+                    rg2.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ROAD_MAXQ2 * 12), 3));
+                    rg2.setAttribute('color', new THREE.BufferAttribute(new Float32Array(ROAD_MAXQ2 * 12), 3));
+                    rg2.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(ROAD_MAXQ2 * 8), 2));
+                    rg2.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(ROAD_MAXQ2 * 12), 3));
+                    rg2.setIndex(new THREE.BufferAttribute(new Uint16Array(ROAD_MAXQ2 * 6), 1));
+                    rg2.setDrawRange(0, 0);
+                    T3.rd2Pos = rg2.attributes.position;
+                    T3.rd2Col = rg2.attributes.color;
+                    T3.rd2Uv = rg2.attributes.uv;
+                    T3.rd2Nr = rg2.attributes.normal;
+                    T3.rd2Idx = rg2.index;
+                    T3.roads2 = new THREE.Mesh(rg2, new THREE.MeshLambertMaterial({
+                        map: roadOpenTexture(), vertexColors: true,
+                        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4
+                    }));
+                    T3.roads2.frustumCulled = false;
+                    T3.roads2.receiveShadow = true;
+                    threeScene.add(T3.roads2);
+
                     T3.zoneRing = makeZoneRing(0xff8a1e, 0.85, 0.94, 1.0);
                     T3.zoneNext = makeZoneRing(0xffffff, 0.5, 0.965, 1.0);
                     T3.zoneWall = makeZoneWall(0xff5a2a);
                     threeScene.add(T3.zoneRing); threeScene.add(T3.zoneNext); threeScene.add(T3.zoneWall);
+                    T3.cpRings = [];
+                    for (var cri = 0; cri < 6; cri++) {
+                        var crm = makeZoneRing(0x66ccff, 0.8, 0.7, 1.0);
+                        crm.visible = false;
+                        threeScene.add(crm);
+                        T3.cpRings.push(crm);
+                    }
 
                     var trunkGeo = new THREE.CylinderGeometry(0.5, 0.62, 1, 6);
                     trunkGeo.translate(0, 0.5, 0);
@@ -7993,6 +8159,249 @@
                 return mesh;
             }
 
+            var _roadTex = null;
+            function roadTexture() {
+                if (_roadTex) return _roadTex;
+                var c = document.createElement('canvas');
+                c.width = 256; c.height = 128;
+                var g = c.getContext('2d');
+                g.fillStyle = '#2a2b30';
+                g.fillRect(0, 0, 256, 128);
+                var dots = ['#232427', '#31323a', '#383940', '#1e1f23', '#2d2e34'];
+                for (var i = 0; i < 1400; i++) {
+                    g.fillStyle = dots[i % 5];
+                    g.fillRect((Math.random() * 256) | 0, (Math.random() * 128) | 0, 1 + ((Math.random() * 2) | 0), 1);
+                }
+                g.fillStyle = 'rgba(0,0,0,0.13)';
+                g.fillRect(0, 24, 256, 20);
+                g.fillRect(0, 84, 256, 20);
+                g.fillStyle = 'rgba(255,255,255,0.85)';
+                g.fillRect(0, 4, 256, 5);
+                g.fillRect(0, 119, 256, 5);
+                g.fillStyle = '#e8c84a';
+                g.fillRect(0, 61, 64, 6);
+                g.fillStyle = 'rgba(255,255,255,0.10)';
+                g.fillRect(0, 10, 256, 2);
+                g.fillRect(0, 116, 256, 2);
+                var t = new THREE.CanvasTexture(c);
+                t.wrapS = t.wrapT = THREE.RepeatWrapping;
+                t.anisotropy = 16;
+                _roadTex = t;
+                return t;
+            }
+            var _roadOpenTex = null;
+            function roadOpenTexture() {
+                if (_roadOpenTex) return _roadOpenTex;
+                var c = document.createElement('canvas');
+                c.width = 256; c.height = 128;
+                var g = c.getContext('2d');
+                g.fillStyle = '#2a2b30';
+                g.fillRect(0, 0, 256, 128);
+                var dots = ['#232427', '#31323a', '#383940', '#1e1f23', '#2d2e34'];
+                for (var i = 0; i < 1400; i++) {
+                    g.fillStyle = dots[i % 5];
+                    g.fillRect((Math.random() * 256) | 0, (Math.random() * 128) | 0, 1 + ((Math.random() * 2) | 0), 1);
+                }
+                g.fillStyle = 'rgba(0,0,0,0.10)';
+                g.fillRect(0, 24, 256, 20);
+                g.fillRect(0, 84, 256, 20);
+                g.fillStyle = 'rgba(255,255,255,0.05)';
+                for (var p = 0; p < 6; p++) g.fillRect(0, p * 21 + 4, 256, 1);
+                var t = new THREE.CanvasTexture(c);
+                t.wrapS = t.wrapT = THREE.RepeatWrapping;
+                t.anisotropy = 16;
+                _roadOpenTex = t;
+                return t;
+            }
+            var ROAD_CELL = (WORLD_SIZE * 2) / 1376;
+            var ROAD_MAXQ = 11000;
+            var ROAD_MAXQ2 = 4500;
+            var _roadOpen = {};
+            function roadOn(x, z) {
+                if (W15d && W15d[w15Idx(x, z)] === 0) return true;
+                var dc2 = x * x + z * z;
+                var cR = WORLD_SIZE * 0.12;
+                if (dc2 < cR * cR) return true;
+                for (var mi = 0; mi < mountains.length; mi++) {
+                    var mt = mountains[mi];
+                    var mdx = x - mt.x, mdz = z - mt.z;
+                    var mdist = Math.sqrt(mdx * mdx + mdz * mdz);
+                    if (mdist < mt.radius && mdist > 40) {
+                        for (var r = 0; r < 6; r++) {
+                            var ringRadius = mt.radius * (0.18 + r * 0.14);
+                            if (Math.abs(mdist - ringRadius) < 30) return true;
+                        }
+                    }
+                }
+                return W15d ? false : getTerrainType(x, z) === 'asphalt';
+            }
+            function roadShadeAt(wx, wz, hc) {
+                var dd = 7;
+                var hx = getTerrainHeight(wx + dd, wz) - getTerrainHeight(wx - dd, wz);
+                var hz = getTerrainHeight(wx, wz + dd) - getTerrainHeight(wx, wz - dd);
+                var nx = -hx, ny = 2 * dd, nz = -hz;
+                var nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+                var diff = (nx * sunDir.x + ny * sunDir.y + nz * sunDir.z) / nl;
+                w17Sample(wx, wz, _w17);
+                var aoK = _w17[0];
+                if (diff < 0) diff = -diff * 0.35;
+                else diff *= _w17[1];
+                var shade = (0.45 * aoK + 0.75 * diff) * lightMul * 1.22 + 0.15 * aoK;
+                var hb = getTerrainHeight(wx + 48, wz) + getTerrainHeight(wx - 48, wz)
+                       + getTerrainHeight(wx, wz + 48) + getTerrainHeight(wx, wz - 48);
+                var rk = 1 - (hb - 4 * hc) / 2304 * 30;
+                if (rk < 0.86) rk = 0.86; else if (rk > 1.14) rk = 1.14;
+                shade *= rk;
+                if (shade > 1.38) shade = 1.38;
+                if (shade < 0.16) shade = 0.16;
+                roadNr[0] = nx / nl; roadNr[1] = ny / nl; roadNr[2] = nz / nl;
+                return shade;
+            }
+            var roadNr = [0, 1, 0];
+            function flushRoadRect(fa, fb, za, zb, B1, B2, tcx, tcz) {
+                var xa = fa * ROAD_CELL - WORLD_SIZE, xb = (fb + 1) * ROAD_CELL - WORLD_SIZE;
+                var lenX = xb - xa, lenZ = zb - za;
+                var B = (lenX < lenZ ? lenX : lenZ) > 26.5 ? B2 : B1;
+                if (B.qc >= B.max) return;
+                var wide = B === B2;
+                var ns;
+                if (lenX >= lenZ * 1.3) ns = false;
+                else if (lenZ >= lenX * 1.3) ns = true;
+                else {
+                    var mx = (xa + xb) * 0.5, mz = (za + zb) * 0.5;
+                    ns = roadOn(mx, mz - ROAD_CELL * 1.5) || roadOn(mx, mz + ROAD_CELL * 1.5);
+                }
+                var hA = groundH(xa, za), hB = groundH(xb, za);
+                var hC = groundH(xa, zb), hD = groundH(xb, zb);
+                var hMin = Math.min(hA, hB, hC, hD), hMax = Math.max(hA, hB, hC, hD);
+                var hDiff = hMax - hMin;
+                var dxc = (xa + xb) * 0.5 - tcx, dzc = (za + zb) * 0.5 - tcz;
+                var dist2 = dxc * dxc + dzc * dzc;
+                var nx = 1, nz = 1;
+                if (hDiff > 0.6 && (dist2 < 640000 || hDiff > 2.0)) {
+                    var st = (hDiff > 2.0 && dist2 < 160000) ? ROAD_CELL * 0.5 : ROAD_CELL;
+                    nx = Math.round(lenX / st); if (nx < 1) nx = 1; else if (nx > 40) nx = 40;
+                    nz = Math.round(lenZ / st); if (nz < 1) nz = 1; else if (nz > 40) nz = 40;
+                    if (B.qc + nx * nz > B.max) {
+                        nx = Math.round(lenX / ROAD_CELL); if (nx < 1) nx = 1; else if (nx > 40) nx = 40;
+                        nz = Math.round(lenZ / ROAD_CELL); if (nz < 1) nz = 1; else if (nz > 40) nz = 40;
+                        if (B.qc + nx * nz > B.max) { nx = 1; nz = 1; }
+                    }
+                }
+                var pos = B.pos, col = B.col, uv = B.uv, nr = B.nr, idx = B.idx;
+                var vi = B.vi, ii = B.ii;
+                for (var gx = 0; gx < nx; gx++) {
+                    var qx0 = xa + lenX * gx / nx, qx1 = xa + lenX * (gx + 1) / nx;
+                    for (var gz = 0; gz < nz; gz++) {
+                        var qz0 = za + lenZ * gz / nz, qz1 = za + lenZ * (gz + 1) / nz;
+                        var hq = [
+                            groundH(qx0, qz0), groundH(qx1, qz0),
+                            groundH(qx1, qz1), groundH(qx0, qz1)
+                        ];
+                        var faceC = (hq[0] + hq[1] + hq[2] + hq[3]) * 0.25;
+                        var need = groundH((qx0 + qx1) * 0.5, (qz0 + qz1) * 0.5) - faceC + 0.18;
+                        if (need < 0.18) need = 0.18; else if (need > 1.5) need = 1.5;
+                        var cw = [[qx0, qz0], [qx1, qz0], [qx1, qz1], [qx0, qz1]];
+                        var base = vi;
+                        for (var k = 0; k < 4; k++) {
+                            var wx = cw[k][0], wz = cw[k][1];
+                            var hc = hq[k];
+                            var sh = roadShadeAt(wx, wz, hc);
+                            var mo = 1 + (noiseHash(fa * 7 + 3, (zb | 0) + k * 13) - 0.5) * 0.17;
+                            var cv = Math.min(1, sh * mo);
+                            pos[vi * 3] = wx;
+                            pos[vi * 3 + 1] = hc + need;
+                            pos[vi * 3 + 2] = wz;
+                            col[vi * 3] = cv; col[vi * 3 + 1] = cv; col[vi * 3 + 2] = cv;
+                            nr[vi * 3] = roadNr[0]; nr[vi * 3 + 1] = roadNr[1]; nr[vi * 3 + 2] = roadNr[2];
+                            if (wide) {
+                                uv[vi * 2] = wx / 26;
+                                uv[vi * 2 + 1] = wz / 26;
+                            } else if (ns) {
+                                uv[vi * 2] = wz / 24;
+                                uv[vi * 2 + 1] = (wx - xa) / (lenX < 26 ? lenX : 26);
+                            } else {
+                                uv[vi * 2] = wx / 24;
+                                uv[vi * 2 + 1] = (wz - za) / (lenZ < 26 ? lenZ : 26);
+                            }
+                            vi++;
+                        }
+                        idx[ii] = base; idx[ii + 1] = base + 2; idx[ii + 2] = base + 1;
+                        idx[ii + 3] = base; idx[ii + 4] = base + 3; idx[ii + 5] = base + 2;
+                        ii += 6;
+                    }
+                }
+                B.vi = vi; B.ii = ii; B.qc += nx * nz;
+            }
+            function rebuildRoads(cx, cz) {
+                if (!T3.roads || !T3.rdPos || !T3.roads2 || !T3.rd2Pos) return;
+                var B1 = {
+                    pos: T3.rdPos.array, col: T3.rdCol.array, uv: T3.rdUv.array,
+                    nr: T3.rdNr.array, idx: T3.rdIdx.array, vi: 0, ii: 0, qc: 0, max: ROAD_MAXQ
+                };
+                var B2 = {
+                    pos: T3.rd2Pos.array, col: T3.rd2Col.array, uv: T3.rd2Uv.array,
+                    nr: T3.rd2Nr.array, idx: T3.rd2Idx.array, vi: 0, ii: 0, qc: 0, max: ROAD_MAXQ2
+                };
+                var half = T3_SIZE / 2;
+                var fiA = Math.floor((cx - half + WORLD_SIZE) / ROAD_CELL);
+                var fiB = Math.floor((cx + half + WORLD_SIZE) / ROAD_CELL);
+                var fjA = Math.floor((cz - half + WORLD_SIZE) / ROAD_CELL);
+                var fjB = Math.floor((cz + half + WORLD_SIZE) / ROAD_CELL);
+                if (fiA < 0) fiA = 0; if (fjA < 0) fjA = 0;
+                if (fiB > 1375) fiB = 1375; if (fjB > 1375) fjB = 1375;
+                _roadOpen = {};
+                var _seen = {};
+                for (var fj = fjA; fj <= fjB; fj++) {
+                    var wzC = (fj + 0.5) * ROAD_CELL - WORLD_SIZE;
+                    var za = fj * ROAD_CELL - WORLD_SIZE, zb = za + ROAD_CELL;
+                    var runA = -1;
+                    for (var fi = fiA; fi <= fiB + 1; fi++) {
+                        var on = false;
+                        if (fi <= fiB) {
+                            var wxC = (fi + 0.5) * ROAD_CELL - WORLD_SIZE;
+                            on = roadOn(wxC, wzC);
+                        }
+                        if (on && runA < 0) runA = fi;
+                        else if (!on && runA >= 0) {
+                            var fb2 = fi - 1;
+                            var sig = runA * 2048 + fb2;
+                            _seen[sig] = 1;
+                            var op = _roadOpen[sig];
+                            if (op) op[1] = zb;
+                            else _roadOpen[sig] = [za, zb, runA, fb2];
+                            runA = -1;
+                        }
+                    }
+                    for (var sk in _roadOpen) {
+                        if (!_seen[sk]) {
+                            var rect = _roadOpen[sk];
+                            flushRoadRect(rect[2], rect[3], rect[0], rect[1], B1, B2, cx, cz);
+                            delete _roadOpen[sk];
+                        }
+                    }
+                    _seen = {};
+                }
+                var openKeys = Object.keys(_roadOpen);
+                for (var ok = 0; ok < openKeys.length; ok++) {
+                    var rect2 = _roadOpen[openKeys[ok]];
+                    flushRoadRect(rect2[2], rect2[3], rect2[0], rect2[1], B1, B2, cx, cz);
+                }
+                _roadOpen = {};
+                T3.rdPos.needsUpdate = true;
+                T3.rdCol.needsUpdate = true;
+                T3.rdUv.needsUpdate = true;
+                T3.rdNr.needsUpdate = true;
+                T3.rdIdx.needsUpdate = true;
+                T3.rd2Pos.needsUpdate = true;
+                T3.rd2Col.needsUpdate = true;
+                T3.rd2Uv.needsUpdate = true;
+                T3.rd2Nr.needsUpdate = true;
+                T3.rd2Idx.needsUpdate = true;
+                T3.roads.geometry.setDrawRange(0, B1.ii);
+                T3.roads2.geometry.setDrawRange(0, B2.ii);
+            }
+
             function rebuildTerrain() {
                 var cx = Math.round(camX / T3_STEP) * T3_STEP;
                 var cz = Math.round(camZ / T3_STEP) * T3_STEP;
@@ -8021,7 +8430,7 @@
                         if (diff < 0) diff = -diff * 0.35;
                         else diff *= _w17[1];
                         var shade = (0.45 * aoK + 0.75 * diff) * lm * 1.22 + 0.15 * aoK;
-                        var hc = getTerrainHeight(wx, wz);
+                        var hc = pos[idx + 1];
                         var hb = getTerrainHeight(wx + 48, wz) + getTerrainHeight(wx - 48, wz)
                                + getTerrainHeight(wx, wz + 48) + getTerrainHeight(wx, wz - 48);
                         var rk = 1 - (hb - 4 * hc) / 2304 * 30;
@@ -8040,6 +8449,7 @@
                 T3.tGeo.attributes.color.needsUpdate = true;
                 T3.tGeo.computeVertexNormals();
                 T3.terrain.position.set(cx, 0, cz);
+                rebuildRoads(cx, cz);
             }
 
             var leafBase = null;
@@ -8339,6 +8749,23 @@
                     T3.zoneRing.visible = false;
                     T3.zoneWall.visible = false;
                     T3.zoneNext.visible = false;
+                }
+
+                if (T3.cpRings) {
+                    var showCp = h2h.active && h2h.cps && h2h.cps.length;
+                    for (var ci4 = 0; ci4 < T3.cpRings.length; ci4++) {
+                        var cr4 = T3.cpRings[ci4];
+                        var cp4 = showCp ? h2h.cps[ci4] : null;
+                        if (!cp4) { cr4.visible = false; continue; }
+                        cr4.visible = true;
+                        var cy4 = groundH(cp4.x, cp4.z) + 1.1;
+                        cr4.position.set(cp4.x, cy4, cp4.z);
+                        var isFin = (ci4 === h2h.cps.length - 1);
+                        var isNext = (ci4 === h2h.pCp);
+                        cr4.material.color.setHex(isFin ? 0xffffff : (isNext ? 0xffd257 : 0x3a86ff));
+                        var sc4 = isNext ? 46 + Math.sin(performance.now() * 0.007) * 5 : 42;
+                        cr4.scale.set(sc4, 1, sc4);
+                    }
                 }
 
                     threeRenderer.render(threeScene, threeCamera);

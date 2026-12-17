@@ -1176,6 +1176,11 @@
             .top-chip .val { font-size: 0.78rem; }
             #h2h-countdown { font-size: clamp(2.8rem, 13vw, 4.3rem); }
         }
+        .menu-btn .btn-sub { display: none; }
+        #more-menu { display: none; }
+        #more-menu.open { display: block; }
+        #menu-more .btn-content { color: #ffd257; font-weight: 800; }
+        #menu-more.open .icon { transform: rotate(45deg); transition: transform .2s; }
     </style>
 </head>
 <body>
@@ -1195,7 +1200,7 @@
         <div class="fh-badge">HORIZON FESTIVAL · 淘汰之王赛事</div>
         <div class="logo">淘汰之王</div>
         <div class="subtitle">E L I M I N A T O R</div>
-        <div class="fh-season">当前季节：<b>夏季 · 炎热嘉年华</b> ｜ 地点：开放世界大岛</div>
+        <div class="fh-season">当前季节：<b id="fh-season-name">夏季 · 炎热嘉年华</b> ｜ 地点：开放世界大岛</div>
         <div class="fh-season-bar"><div class="fh-season-fill" id="fh-season-fill"></div></div>
         <div id="fh-best-rec" style="position:relative; z-index:2; margin:2px 0 6px; color:#ffe9b0; font-weight:700; font-size:clamp(0.5rem,1.7vw,0.66rem); letter-spacing:2px; text-shadow:0 2px 8px rgba(0,0,0,0.6); display:none;"></div>
         <div class="fh-load" id="fh-load">正在生成开放世界…</div>
@@ -1232,59 +1237,66 @@
                 <span class="icon">▶️</span>
                 <div class="btn-content">继续任务<span class="btn-sub">RESUME · 断点续关</span></div>
             </div>
-            <div class="menu-btn" id="menu-online">
-                <span class="icon">🌐</span>
-                <div class="btn-content">联机游戏<span class="btn-sub">P2P 直连</span></div>
-            </div>
-            <div class="menu-btn" id="menu-keybind">
-                <span class="icon">⌨️</span>
-                <div class="btn-content">自定义键位<span class="btn-sub">KEY BINDINGS</span></div>
-            </div>
-            <div class="menu-btn" id="menu-livery">
-                <span class="icon">🎨</span>
-                <div class="btn-content">车辆涂装<span class="btn-sub">LIVERY · 车包等级</span></div>
-            </div>
-            <div class="menu-btn" id="menu-time">
-                <span class="icon">☀️</span>
-                <div class="btn-content">昼夜调节<span class="btn-sub">TIME OF DAY</span></div>
-            </div>
-            <div class="menu-btn" id="menu-settings">
-                <span class="icon">⚙️</span>
-                <div class="btn-content">游戏设置<span class="btn-sub">手感 · 音量 · 主题</span></div>
-            </div>
-            <div class="menu-btn" id="menu-leaderboard">
-                <span class="icon">📋</span>
-                <div class="btn-content">本地排行榜<span class="btn-sub">LEADERBOARD · 存本机</span></div>
-            </div>
-            <div class="menu-sec">竞速挑战</div>
-            <div class="menu-btn" id="menu-timer">
-                <span class="icon">⏱️</span>
-                <div class="btn-content">计时赛<span class="btn-sub">TIME ATTACK · 分秒必争</span></div>
-            </div>
-            <div class="menu-btn" id="menu-drag">
-                <span class="icon">🚀</span>
-                <div class="btn-content">直线加速<span class="btn-sub">DRAG RACE · 0-400m</span></div>
-            </div>
-            <div class="menu-btn" id="menu-drift">
-                <span class="icon">🌀</span>
-                <div class="btn-content">漂移赛<span class="btn-sub">DRIFT · 滑行积分</span></div>
-            </div>
-            <div class="menu-btn" id="menu-speed">
-                <span class="icon">⚡</span>
-                <div class="btn-content">极速挑战<span class="btn-sub">SPEED · 拉极速</span></div>
-            </div>
             <div class="menu-sec">进度 · 奖励</div>
             <div class="menu-btn primary" id="menu-level">
                 <span class="icon">🗺️</span>
                 <div class="btn-content">关卡挑战 · 100关<span class="btn-sub">CAMPAIGN · 过关赢CR换皮肤</span></div>
             </div>
-            <div class="menu-btn" id="menu-shop">
-                <span class="icon">🛍️</span>
-                <div class="btn-content">积分商城<span class="btn-sub">SHOP · CR兑换车漆皮肤</span></div>
+            <div class="menu-btn" id="menu-more">
+                <span class="icon">➕</span>
+                <div class="btn-content">更多游玩方式</div>
             </div>
-            <div class="menu-btn" id="menu-lottery">
-                <span class="icon">🎰</span>
-                <div class="btn-content">幸运抽奖<span class="btn-sub">LOTTERY · 抽哪关打哪关</span></div>
+            <div id="more-menu">
+                <div class="menu-sec">竞速挑战</div>
+                <div class="menu-btn" id="menu-timer">
+                    <span class="icon">⏱️</span>
+                    <div class="btn-content">计时赛<span class="btn-sub">TIME ATTACK · 分秒必争</span></div>
+                </div>
+                <div class="menu-btn" id="menu-drag">
+                    <span class="icon">🚀</span>
+                    <div class="btn-content">直线加速<span class="btn-sub">DRAG RACE · 0-400m</span></div>
+                </div>
+                <div class="menu-btn" id="menu-drift">
+                    <span class="icon">🌀</span>
+                    <div class="btn-content">漂移赛<span class="btn-sub">DRIFT · 滑行积分</span></div>
+                </div>
+                <div class="menu-btn" id="menu-speed">
+                    <span class="icon">⚡</span>
+                    <div class="btn-content">极速挑战<span class="btn-sub">SPEED · 拉极速</span></div>
+                </div>
+                <div class="menu-sec">休闲 · 系统</div>
+                <div class="menu-btn" id="menu-online">
+                    <span class="icon">🌐</span>
+                    <div class="btn-content">联机游戏<span class="btn-sub">P2P 直连</span></div>
+                </div>
+                <div class="menu-btn" id="menu-shop">
+                    <span class="icon">🛍️</span>
+                    <div class="btn-content">积分商城<span class="btn-sub">SHOP · CR兑换车漆皮肤</span></div>
+                </div>
+                <div class="menu-btn" id="menu-lottery">
+                    <span class="icon">🎰</span>
+                    <div class="btn-content">幸运抽奖<span class="btn-sub">LOTTERY · 抽哪关打哪关</span></div>
+                </div>
+                <div class="menu-btn" id="menu-livery">
+                    <span class="icon">🎨</span>
+                    <div class="btn-content">车辆涂装<span class="btn-sub">LIVERY · 车包等级</span></div>
+                </div>
+                <div class="menu-btn" id="menu-time">
+                    <span class="icon">☀️</span>
+                    <div class="btn-content">昼夜调节<span class="btn-sub">TIME OF DAY</span></div>
+                </div>
+                <div class="menu-btn" id="menu-leaderboard">
+                    <span class="icon">📋</span>
+                    <div class="btn-content">本地排行榜<span class="btn-sub">LEADERBOARD · 存本机</span></div>
+                </div>
+                <div class="menu-btn" id="menu-keybind">
+                    <span class="icon">⌨️</span>
+                    <div class="btn-content">自定义键位<span class="btn-sub">KEY BINDINGS</span></div>
+                </div>
+                <div class="menu-btn" id="menu-settings">
+                    <span class="icon">⚙️</span>
+                    <div class="btn-content">游戏设置<span class="btn-sub">手感 · 音量 · 主题</span></div>
+                </div>
             </div>
         </div>
         <div class="fh-stats">
@@ -1296,13 +1308,13 @@
         <div class="fh-news">
             <span class="fh-news-tag">HORIZON</span>
             <div class="fh-news-viewport"><div class="fh-news-roll">
-                <span>☀ 夏季 · 炎热嘉年华进行中</span>
+                <span class="js-season">☀ 夏季 · 炎热嘉年华进行中</span>
                 <span>🚗 新赛车包上线：红牛 RB17 闪亮登场</span>
-                <span>💰 周末双倍 CR 活动开启</span>
+                <span class="js-weekend">💰 周末双倍 CR 活动开启</span>
                 <span>🏁 淘汰之王排位赛季倒计时</span>
-                <span>☀ 夏季 · 炎热嘉年华进行中</span>
+                <span class="js-season">☀ 夏季 · 炎热嘉年华进行中</span>
                 <span>🚗 新赛车包上线：红牛 RB17 闪亮登场</span>
-                <span>💰 周末双倍 CR 活动开启</span>
+                <span class="js-weekend">💰 周末双倍 CR 活动开启</span>
                 <span>🏁 淘汰之王排位赛季倒计时</span>
             </div></div>
         </div>

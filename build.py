@@ -6,7 +6,7 @@ import os
 import re
 import sys
 
-EXPECT_MD5 = "b9ae49043d2aef4bc7f8c1829c70e171"
+EXPECT_MD5 = "3c1c9c824abbf2f3e5a0a52d4eb0728a"
 OUT = "淘汰之王.html"
 
 SEGMENTS = [

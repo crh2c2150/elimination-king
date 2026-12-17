@@ -117,7 +117,7 @@
                         else if (_bn15 === '热带雨林') want2 = 'jungle';
                         else if (_bn15 === '现代住宅') want2 = 'neon';
                         else if (_bn15 === '荒漠戈壁') want2 = 'rally';
-                        else want2 = (dayProgress < 0.15 || dayProgress > 0.85) ? 'night' : 'day';
+                        else want2 = (dayProgress < 0.12 || dayProgress > 0.89) ? 'night' : 'day';
                     }
                 }
                 if (want2 !== bgmWant) { bgmWant = want2; playBgm(want2); }
