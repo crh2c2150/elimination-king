@@ -2,6 +2,31 @@
         (function() {
             'use strict';
 
+            /* GPU 能力探测 + 材质颜色兜底：必须在任何材质被创建之前完成 */
+            window.__USE_GL = false;
+            try {
+                if (location.search.indexOf('soft=1') < 0) {
+                    var _pcv0 = document.createElement('canvas');
+                    if (_pcv0.getContext('webgl2') || _pcv0.getContext('webgl')) window.__USE_GL = true;
+                }
+            } catch (eGL0) { window.__USE_GL = false; }
+            if (!window.__colorFixHooked && window.THREE && THREE.Material && THREE.Material.prototype && THREE.Material.prototype.setValues) {
+                window.__colorFixHooked = true;
+                var _origSV0 = THREE.Material.prototype.setValues;
+                THREE.Material.prototype.setValues = function (vals) {
+                    var r = _origSV0.call(this, vals);
+                    if (window.__USE_GL && this.color && !(isFinite(this.color.r) && isFinite(this.color.g) && isFinite(this.color.b))) {
+                        /* 软件光栅化器里这类材质逐像素算出 NaN、最终落成纯黑；WebGL 下必须显式等价处理 */
+                        this.color.setRGB(0, 0, 0);
+                        if (this.emissive && this.emissive.isColor) this.emissive.setRGB(0, 0, 0);
+                        if (this.metalness !== undefined) this.metalness = 1;
+                        if (this.specular && this.specular.isColor) this.specular.setRGB(0, 0, 0);
+                        if (this.clearcoat !== undefined) this.clearcoat = 0;
+                    }
+                    return r;
+                };
+            }
+
             var IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 
             var GRID_RES = 320;

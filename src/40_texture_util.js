@@ -183,7 +183,19 @@
                 var m = _carMat[key];
                 if (!m || !tex) return;
                 m[prop] = tex;
-                if (opts) for (var k in opts) m[k] = opts[k];
+                if (opts) for (var k in opts) {
+                    if (k === 'color' && window.__USE_GL) {
+                        /* 软件光栅化器把数字颜色算成 NaN → 纯黑（且雾也被 NaN 吃掉）；
+                           WebGL 下必须显式等价：纯黑 + 关雾 + 关金属高光 */
+                        m.color = opts[k] ? new THREE.Color(0, 0, 0) : new THREE.Color(1, 1, 1);
+                        if (m.metalness !== undefined) m.metalness = 1;
+                        if (m.emissive && m.emissive.isColor) m.emissive.setRGB(0, 0, 0);
+                        if (m.clearcoat !== undefined) m.clearcoat = 0;
+                        if (m.fog !== false) { m.fog = false; m.needsUpdate = true; }
+                    } else {
+                        m[k] = opts[k];
+                    }
+                }
                 m.needsUpdate = true;
             }
             function applyModelTextures() {

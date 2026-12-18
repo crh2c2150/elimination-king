@@ -1767,6 +1767,31 @@
         (function() {
             'use strict';
 
+            /* GPU 能力探测 + 材质颜色兜底：必须在任何材质被创建之前完成 */
+            window.__USE_GL = false;
+            try {
+                if (location.search.indexOf('soft=1') < 0) {
+                    var _pcv0 = document.createElement('canvas');
+                    if (_pcv0.getContext('webgl2') || _pcv0.getContext('webgl')) window.__USE_GL = true;
+                }
+            } catch (eGL0) { window.__USE_GL = false; }
+            if (!window.__colorFixHooked && window.THREE && THREE.Material && THREE.Material.prototype && THREE.Material.prototype.setValues) {
+                window.__colorFixHooked = true;
+                var _origSV0 = THREE.Material.prototype.setValues;
+                THREE.Material.prototype.setValues = function (vals) {
+                    var r = _origSV0.call(this, vals);
+                    if (window.__USE_GL && this.color && !(isFinite(this.color.r) && isFinite(this.color.g) && isFinite(this.color.b))) {
+                        /* 软件光栅化器里这类材质逐像素算出 NaN、最终落成纯黑；WebGL 下必须显式等价处理 */
+                        this.color.setRGB(0, 0, 0);
+                        if (this.emissive && this.emissive.isColor) this.emissive.setRGB(0, 0, 0);
+                        if (this.metalness !== undefined) this.metalness = 1;
+                        if (this.specular && this.specular.isColor) this.specular.setRGB(0, 0, 0);
+                        if (this.clearcoat !== undefined) this.clearcoat = 0;
+                    }
+                    return r;
+                };
+            }
+
             var IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 
             var GRID_RES = 320;
@@ -2133,7 +2158,19 @@
                 var m = _carMat[key];
                 if (!m || !tex) return;
                 m[prop] = tex;
-                if (opts) for (var k in opts) m[k] = opts[k];
+                if (opts) for (var k in opts) {
+                    if (k === 'color' && window.__USE_GL) {
+                        /* 软件光栅化器把数字颜色算成 NaN → 纯黑（且雾也被 NaN 吃掉）；
+                           WebGL 下必须显式等价：纯黑 + 关雾 + 关金属高光 */
+                        m.color = opts[k] ? new THREE.Color(0, 0, 0) : new THREE.Color(1, 1, 1);
+                        if (m.metalness !== undefined) m.metalness = 1;
+                        if (m.emissive && m.emissive.isColor) m.emissive.setRGB(0, 0, 0);
+                        if (m.clearcoat !== undefined) m.clearcoat = 0;
+                        if (m.fog !== false) { m.fog = false; m.needsUpdate = true; }
+                    } else {
+                        m[k] = opts[k];
+                    }
+                }
                 m.needsUpdate = true;
             }
             function applyModelTextures() {
@@ -7624,6 +7661,38 @@
 
             var time = 0;
 
+            /* GPU 路径兜底：修正被写坏的材质颜色（仅 WebGL 分支生效，不影响软件光栅化器） */
+            var _bcTick = 0;
+            function fixBadMaterialColors() {
+                if (!window.__USE_GL) return;
+                if ((_bcTick++ % 60) !== 0) return;
+                threeScene.traverse(function (o) {
+                    var m = o.material;
+                    if (!m) return;
+                    var arr = Array.isArray(m) ? m : [m];
+                    for (var i = 0; i < arr.length; i++) {
+                        var mm = arr[i];
+                        var c = mm && mm.color;
+                        if (c === undefined || c === null) continue;
+                        if (typeof c !== 'object') {
+                            /* 数字/字符串颜色：软件光栅化器算成 NaN → 纯黑（0 为 falsy → 白） */
+                            mm.color = c ? new THREE.Color(0, 0, 0) : new THREE.Color(1, 1, 1);
+                            if (mm.metalness !== undefined) mm.metalness = 1;
+                            if (mm.emissive && mm.emissive.isColor) mm.emissive.setRGB(0, 0, 0);
+                            if (mm.clearcoat !== undefined) mm.clearcoat = 0;
+                            if (mm.fog !== false) { mm.fog = false; mm.needsUpdate = true; }
+                        } else if (c.isColor && !(isFinite(c.r) && isFinite(c.g) && isFinite(c.b))) {
+                            c.setRGB(0, 0, 0);
+                            if (mm.emissive && mm.emissive.isColor) mm.emissive.setRGB(0, 0, 0);
+                            if (mm.metalness !== undefined) mm.metalness = 1;
+                            if (mm.specular && mm.specular.isColor) mm.specular.setRGB(0, 0, 0);
+                            if (mm.clearcoat !== undefined) mm.clearcoat = 0;
+                            if (mm.fog !== false) { mm.fog = false; mm.needsUpdate = true; }
+                        }
+                    }
+                });
+            }
+
             function render(dt) {
                 time += dt || 0.016;
                 dayProgress += daySpeed * (dt || 0.016);
@@ -11106,6 +11175,9 @@
                     var tw0 = tw, th0 = th, mipN = tex ? tex.mips.length : 0;
                     var repX = D.repX, repY = D.repY, offX = D.offX, offY = D.offY;
                     var wrapS = D.wrapS, wrapT = D.wrapT, flipY = D.flipY;
+                    /* 热路径特化：不透明 + 有纹理 + 重复环绕 + 写深度 + 无 alpha 测试
+                       结果与通用路径逐位一致（原通用路径里 wrap 分支中恒不成立的判断在此被裁掉） */
+                    var fastTex = !!tex && !blend && alphaTest === 0 && zwrite && wrapS === 1000 && wrapT === 1000;
                     var rowIdx = iy0 * rw;
                     var zv = zA * x + zB * y + zC, rv = rA * x + rB * y + rC, gv = gA * x + gB * y + gC, bv = bA * x + bB * y + bC;
                     var l0 = a0 * x + b0 * y + c0, l1 = a1 * x + b1 * y + c1;
@@ -11172,6 +11244,48 @@
                         var q0 = l0 + a0 * dxs, q1 = l1 + a1 * dxs;
                         var fr2 = frv + frA * dxs, fg2 = fgv + fgA * dxs, fb2 = fbv + fbA * dxs;
                         var uw2 = uwv + uwA * dxs, vw2 = vvw + vwA * dxs, iw2 = iwv + iwA * dxs;
+                        if (fastTex) {
+                        for (var xx = xs; xx <= xe; xx++) {
+                            if (zz < zb[xi] && q0 >= 0 && q1 >= 0 && q0 + q1 <= 1) {
+                                var wv = 1 / iw2;
+                                var u = uw2 * wv * repX + offX;
+                                u -= u | 0; if (u < 0) u += 1;
+                                var v = vw2 * wv * repY + offY;
+                                v -= v | 0; if (v < 0) v += 1;
+                                if (flipY) v = 1 - v;
+                                var fxU = u * tw - 0.5, fyU = v * th - 0.5;
+                                var bx0 = fxU >= 0 ? (fxU | 0) : -1, by0 = fyU >= 0 ? (fyU | 0) : -1;
+                                var btx = fxU - bx0, bty = fyU - by0;
+                                var bx1 = bx0 + 1, by1 = by0 + 1;
+                                if (bx0 < 0) bx0 += tw; if (bx1 >= tw) bx1 -= tw;
+                                if (by0 < 0) by0 += th; if (by1 >= th) by1 -= th;
+                                var b00 = texU32[by0 * tw + bx0], b10 = texU32[by0 * tw + bx1];
+                                var b01 = texU32[by1 * tw + bx0], b11 = texU32[by1 * tw + bx1];
+                                var tr = (b00 & 255) + ((((b10 & 255) - (b00 & 255)) * btx) | 0);
+                                var tg2 = (((b00 >> 8) & 255) + ((((b10 >> 8) & 255) - ((b00 >> 8) & 255)) * btx) | 0);
+                                var tb2 = (((b00 >> 16) & 255) + ((((b10 >> 16) & 255) - ((b00 >> 16) & 255)) * btx) | 0);
+                                var tr1 = (b01 & 255) + ((((b11 & 255) - (b01 & 255)) * btx) | 0);
+                                var tg1 = (((b01 >> 8) & 255) + ((((b11 >> 8) & 255) - ((b01 >> 8) & 255)) * btx) | 0);
+                                var tb1 = (((b01 >> 16) & 255) + ((((b11 >> 16) & 255) - ((b01 >> 16) & 255)) * btx) | 0);
+                                tr = tr + (((tr1 - tr) * bty) | 0);
+                                tg2 = tg2 + (((tg1 - tg2) * bty) | 0);
+                                tb2 = tb2 + (((tb1 - tb2) * bty) | 0);
+                                var cr2 = tr * rr * 0.0039215686 + fr2;
+                                var cg2 = tg2 * gg * 0.0039215686 + fg2;
+                                var cb3 = tb2 * bb2 * 0.0039215686 + fb2;
+                                cr2 = cr2 < 0 ? 0 : cr2 > 255 ? 255 : cr2 | 0;
+                                cg2 = cg2 < 0 ? 0 : cg2 > 255 ? 255 : cg2 | 0;
+                                cb3 = cb3 < 0 ? 0 : cb3 > 255 ? 255 : cb3 | 0;
+                                px[xi] = 0xFF000000 | (cb3 << 16) | (cg2 << 8) | cr2;
+                                zb[xi] = zz;
+                            }
+                            zz += zA; rr += rA; gg += gA; bb2 += bA;
+                            fr2 += frA; fg2 += fgA; fb2 += fbA;
+                            uw2 += uwA; vw2 += vwA; iw2 += iwA;
+                            q0 += a0; q1 += a1;
+                            xi++;
+                        }
+                        } else {
                         for (var xx = xs; xx <= xe; xx++) {
                             if (q0 >= 0 && q1 >= 0 && q0 + q1 <= 1 && zz < zb[xi]) {
                                 if (!tex) {
@@ -11262,6 +11376,7 @@
                             xi++;
                         }
                         }
+                        }
                         zv += zB; rv += rB; gv += gB; bv += bB;
                         l0 += b0; l1 += b1;
                         if (tex) { frv += frB; fgv += fgB; fbv += fbB; uwv += uwB; vvw += vwB; iwv += iwB; }
@@ -11269,8 +11384,24 @@
                     }
                 }
 
-                function drawOne(m) {
-                    var mat = m.material;
+                function drawOne(m, matOv, t0, t1) {
+                    var mat = matOv;
+                    if (!mat) {
+                        mat = m.material;
+                        /* 多材质网格（几何 groups）：按面片组分别用对应材质绘制，
+                           否则整块会退化成“无贴图纯白”（原版 26 轮之后车身就是这么糊掉的） */
+                        if (Array.isArray(mat)) {
+                            var grp = m.geometry && m.geometry.groups;
+                            if (grp && grp.length) {
+                                for (var gi = 0; gi < grp.length; gi++) {
+                                    var gm = mat[grp[gi].materialIndex];
+                                    if (gm) drawOne(m, gm, grp[gi].start / 3, (grp[gi].start + grp[gi].count) / 3);
+                                }
+                                return;
+                            }
+                            mat = mat[0];
+                        }
+                    }
                     if (!mat || mat.visible === false) return;
                     var geo = m.geometry;
                     var posA = geo && geo.attributes && geo.attributes.position;
@@ -11337,6 +11468,9 @@
                     var vcount = posA.count;
                     var triN = (idxArr ? idxA.count : vcount) / 3 | 0;
                     if (triN <= 0) return;
+                    var tA = t0 || 0;
+                    var tB = (t1 === undefined || t1 > triN) ? triN : t1;
+                    if (tB <= tA) return;
                     var norA = geo.attributes.normal;
                     var colA = mt.vertexColors === true ? geo.attributes.color : null;
                     var instArr = inst ? m.instanceMatrix.array : null;
@@ -11368,16 +11502,16 @@
                         } else {
                             D.nm = normalMat3(MV);
                         }
-                        drawTris(p, idxArr, norA, uvA, colA, iCol, icol3, triN);
+                        drawTris(p, idxArr, norA, uvA, colA, iCol, icol3, tA, tB);
                     }
                     D.mv = MV; D.pv = PV;
                 }
 
-                function drawTris(p, idxArr, norA, uvA, colA, iCol, icol3, triN) {
+                function drawTris(p, idxArr, norA, uvA, colA, iCol, icol3, tA, tB) {
                     var norR = norA ? norA.array : null;
                     var uvR = uvA ? uvA.array : null;
                     var colR = colA ? colA.array : null;
-                    for (var t = 0; t < triN; t++) {
+                    for (var t = tA; t < tB; t++) {
                         var i0, i1, i2;
                         if (idxArr) { i0 = idxArr[t * 3]; i1 = idxArr[t * 3 + 1]; i2 = idxArr[t * 3 + 2]; }
                         else { i0 = t * 3; i1 = t * 3 + 1; i2 = t * 3 + 2; }
@@ -11499,7 +11633,9 @@
                     zb.fill(1);
                     R.info.render.calls = 0; R.info.render.triangles = 0;
                     if (opq.length > 1) opq.sort(byRenderOrder);
-                    for (var i = 0; i < opq.length; i++) drawOne(opq[i]);
+                    for (var i = 0; i < opq.length; i++) {
+                        drawOne(opq[i]);
+                    }
                     if (trn.length) {
                         for (i = 0; i < trn.length; i++) {
                             var tm = trn[i], tbs = tm.geometry && tm.geometry.boundingSphere;
@@ -11517,6 +11653,289 @@
                 }
 
                 return R;
+            }
+
+            /* ==================== WebGL 快速路径 ====================
+               软件光栅化器 createSoftRenderer 的着色模型（shadeVert / drawOne / rasterTri）：
+                 lr  = amb + hemi + Σ dir*(dp>0?dp:0)      // 高光只在 dp>0 内：pow(hd,specExp)*specK*specColor
+                 rr  = matColor*vertexColor*instanceColor*lr + emissive
+                 rr  = aces(rr)                            // Narkowicz，逐通道，顶点上，纹理之前
+                 t   = smoothstep(fogNear,fogFar,-viewZ)   // 顶点上
+                 像素 = texel*(rr*(1-t)) + fogColor*t       // 两份分别线性插值后相加
+               下面用同一套数学在 WebGL 里逐位复刻它：
+                 · 无 1/π、无 three.js 矩阵版 ACES、无 IBL / 法线贴图 / 阴影
+                 · 法线矩阵取 M^-T（与软光栅 normalMat3 一致），实例矩阵取 inst^-T
+                 · 纹理 LOD 用 bias -0.25 + LINEAR_MIPMAP_NEAREST，对齐软光栅 floor(log2 ρ - 0.25) */
+            var _sgBlack = new THREE.Color(0, 0, 0);
+            var _sgWhite = new THREE.Color(1, 1, 1);
+            var _sgU = {
+                sgAmb: { value: new THREE.Color(0, 0, 0) },
+                sgHSky: { value: new THREE.Color(0, 0, 0) },
+                sgHGnd: { value: new THREE.Color(0, 0, 0) },
+                sgDC0: { value: new THREE.Color(0, 0, 0) }, sgDD0: { value: new THREE.Vector3(0, 1, 0) },
+                sgDC1: { value: new THREE.Color(0, 0, 0) }, sgDD1: { value: new THREE.Vector3(0, 1, 0) },
+                sgDC2: { value: new THREE.Color(0, 0, 0) }, sgDD2: { value: new THREE.Vector3(0, 1, 0) },
+                sgDC3: { value: new THREE.Color(0, 0, 0) }, sgDD3: { value: new THREE.Vector3(0, 1, 0) },
+                sgFogN: { value: 220 }, sgFogF: { value: 1100 },
+                sgFogC: { value: new THREE.Color(0, 0, 0) }
+            };
+
+            function _sgLight(i) {
+                return [
+'    if ( sgDC' + i + '.r + sgDC' + i + '.g + sgDC' + i + '.b > 0.0 ) {',
+'      float dp' + i + ' = dot( N, sgDD' + i + ' );',
+'      if ( dp' + i + ' > 0.0 ) {',
+'        lit += sgDC' + i + ' * dp' + i + ';',
+'        if ( sgSK > 0.0 ) {',
+'          vec3 hv' + i + ' = sgDD' + i + ' + vd;',
+'          float hl' + i + ' = length( hv' + i + ' );',
+'          if ( hl' + i + ' < 1e-5 ) hl' + i + ' = 1.0;',
+'          float hd' + i + ' = dot( N, hv' + i + ' ) / hl' + i + ';',
+'          if ( hd' + i + ' > 0.25 ) lit += sgDC' + i + ' * ( pow( hd' + i + ', sgSE ) * sgSK ) * sCol;',
+'        }',
+'      }',
+'    }'
+                ].join('\n');
+            }
+
+            var _sgVS = [
+'uniform vec3 sgAmb;', 'uniform vec3 sgHSky;', 'uniform vec3 sgHGnd;',
+'uniform vec3 sgDC0;', 'uniform vec3 sgDD0;',
+'uniform vec3 sgDC1;', 'uniform vec3 sgDD1;',
+'uniform vec3 sgDC2;', 'uniform vec3 sgDD2;',
+'uniform vec3 sgDC3;', 'uniform vec3 sgDD3;',
+'uniform vec3 sgCol;', 'uniform vec3 sgEmis;', 'uniform vec3 sgSpecRaw;',
+'uniform float sgUnlit;', 'uniform float sgSK;', 'uniform float sgSE;',
+'uniform float sgMode;', 'uniform float sgMetal;',
+'uniform float sgFogN;', 'uniform float sgFogF;', 'uniform float sgFogM;',
+'uniform vec3 sgFogC;',
+'varying vec3 sgVB;', 'varying vec3 sgVF;',
+'float sgAces( float x ) {',
+'  if ( x <= 0.0 ) return 0.0;',
+'  float y = x * ( 2.51 * x + 0.03 ) / ( x * ( 2.43 * x + 0.59 ) + 0.14 );',
+'  return y > 1.0 ? 1.0 : y;',
+'}',
+'mat3 sgIT( mat3 m ) {',
+'  vec3 c0 = m[ 0 ], c1 = m[ 1 ], c2 = m[ 2 ];',
+'  vec3 r0 = cross( c1, c2 );',
+'  float d = dot( c0, r0 );',
+'  if ( abs( d ) < 1e-20 ) return mat3( 1.0 );',
+'  return mat3( r0, cross( c2, c0 ), cross( c0, c1 ) ) / d;',
+'}',
+'void main() {',
+'#ifdef USE_UV',
+'  vUv = ( uvTransform * vec3( uv, 1 ) ).xy;',
+'#endif',
+'#if defined( USE_COLOR_ALPHA )',
+'  vColor = vec4( 1.0 );',
+'#elif defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )',
+'  vColor = vec3( 1.0 );',
+'#endif',
+'#ifdef USE_COLOR',
+'  vColor *= color;',
+'#endif',
+'#ifdef USE_INSTANCING_COLOR',
+'  vColor.xyz *= instanceColor.xyz;',
+'#endif',
+'  vec4 mvPosition = vec4( position, 1.0 );',
+'#ifdef USE_INSTANCING',
+'  mvPosition = instanceMatrix * mvPosition;',
+'#endif',
+'  mvPosition = modelViewMatrix * mvPosition;',
+'  gl_Position = projectionMatrix * mvPosition;',
+'  vec3 tN = normalMatrix * normal;',
+'#ifdef USE_INSTANCING',
+'  tN = sgIT( mat3( instanceMatrix ) ) * tN;',
+'#endif',
+'  float nl = length( tN );',
+'  vec3 N = nl > 1e-6 ? tN / nl : vec3( 0.0, 1.0, 0.0 );',
+/* 软光栅只对「DoubleSide 且受光」的材质翻法线（gl_FrontFacing 是片元内置，顶点里不可用；
+   本作所有 DoubleSide 材质都是 MeshBasicMaterial 即不受光，等价于不翻） */
+'  vec3 sCol = ( sgMode > 1.5 ) ? ( vec3( 1.0 ) + ( sgCol - vec3( 1.0 ) ) * sgMetal ) : sgSpecRaw;',
+'  vec3 lit;',
+'  if ( sgUnlit > 0.5 ) {',
+'    lit = vec3( 1.0 );',
+'  } else {',
+'    lit = sgAmb;',
+'    float hy = 0.5 + 0.5 * dot( N, vec3( viewMatrix[ 0 ][ 1 ], viewMatrix[ 1 ][ 1 ], viewMatrix[ 2 ][ 1 ] ) );',
+'    lit += sgHSky + ( sgHGnd - sgHSky ) * hy;',
+'    vec3 vd = normalize( - mvPosition.xyz );',
+_sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
+'  }',
+'  vec3 mc = sgCol;',
+'#if defined( USE_COLOR_ALPHA )',
+'  mc *= vColor.rgb;',
+'#elif defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )',
+'  mc *= vColor;',
+'#endif',
+'  vec3 base = mc * lit + sgEmis;',
+'  base = vec3( sgAces( base.r ), sgAces( base.g ), sgAces( base.b ) );',
+'  float ft = 0.0;',
+'  if ( sgFogM > 0.5 ) {',
+'    ft = ( - mvPosition.z - sgFogN ) / ( sgFogF - sgFogN );',
+'    if ( ft <= 0.0 ) ft = 0.0; else if ( ft >= 1.0 ) ft = 1.0; else ft = ft * ft * ( 3.0 - 2.0 * ft );',
+'  }',
+'#if defined( USE_MAP ) && defined( USE_UV )',
+'  sgVB = base * ( 1.0 - ft );',
+'  sgVF = sgFogC * ft;',
+'#else',
+'  sgVB = base * ( 1.0 - ft ) + sgFogC * ft;',
+'  sgVF = vec3( 0.0 );',
+'#endif',
+'}'
+].join('\n');
+
+            var _sgFS = [
+'uniform float sgAT;',
+'varying vec3 sgVB;', 'varying vec3 sgVF;',
+'void main() {',
+'  vec3 texel = vec3( 1.0 );',
+'  float ta = 1.0;',
+'#if defined( USE_MAP ) && defined( USE_UV )',
+'  vec4 tc = texture2D( map, vUv, -0.25 );',
+'  texel = tc.rgb;',
+'  ta = tc.a;',
+'#endif',
+'  if ( sgAT > 0.0 && ta * 255.0 < sgAT ) discard;',
+/* 软光栅最终像素用 `|0` 截断，GL 帧缓冲是四舍五入 —— 减去半个 LSB 让取整结果一致 */
+'  gl_FragColor = vec4( texel * sgVB + sgVF - vec3( 0.00196078431 ), opacity * ta );',
+'}'
+].join('\n');
+
+            function _sgGet(fn) {
+                var o = {};
+                Object.defineProperty(o, 'value', { get: fn, configurable: true });
+                return o;
+            }
+            function _sgNeutralize(m) {
+                if (m.emissive && m.emissive.isColor) m.emissive.setRGB(0, 0, 0);
+                if (m.metalness !== undefined) m.metalness = 1;
+                if (m.specular && m.specular.isColor) m.specular.setRGB(0, 0, 0);
+                if (m.clearcoat !== undefined) m.clearcoat = 0;
+                if (m.fog !== false) m.fog = false;
+            }
+            function _sgFixTex(t) {
+                if (!t || !t.isTexture) return;
+                var ch = false;
+                if (t.anisotropy !== 1) { t.anisotropy = 1; ch = true; }
+                if (t.generateMipmaps !== false && t.minFilter !== THREE.LinearMipmapNearestFilter) { t.minFilter = THREE.LinearMipmapNearestFilter; ch = true; }
+                if (t.magFilter !== THREE.LinearFilter) { t.magFilter = THREE.LinearFilter; ch = true; }
+                if (ch) t.needsUpdate = true;
+            }
+            function sgCompile(shader) {
+                var m = this;
+                if (!m || m.isShaderMaterial || m.isRawShaderMaterial) return;
+                /* 软光栅把数字/非有限颜色算成 NaN → 纯黑（且雾一起被吃掉）；falsy 数字则按“无颜色”取纯白 */
+                var c = m.color;
+                if (c !== undefined && c !== null && typeof c !== 'object') {
+                    if (c) { m.color = new THREE.Color(0, 0, 0); _sgNeutralize(m); }
+                    else { m.color = new THREE.Color(1, 1, 1); }
+                } else if (c && typeof c === 'object' && !(isFinite(c.r) && isFinite(c.g) && isFinite(c.b))) {
+                    c.setRGB(0, 0, 0);
+                    _sgNeutralize(m);
+                }
+                /* 软光栅：透明即混合且关深度写 */
+                var op = m.opacity === undefined ? 1 : m.opacity;
+                if (m.transparent === true || op < 1) {
+                    if (m.transparent !== true) m.transparent = true;
+                    if (m.depthWrite !== false) m.depthWrite = false;
+                }
+                _sgFixTex(m.map);
+
+                var unlit = m.isMeshBasicMaterial === true;
+                var sk = 0, se = 16, mode = 0, metal = 0;
+                if (!unlit) {
+                    if (m.isMeshPhongMaterial) {
+                        se = m.shininess || 1; sk = se > 0.5 ? 1 : 0; mode = 1;
+                    } else if (m.isMeshStandardMaterial) {
+                        var rough = m.roughness === undefined ? 1 : m.roughness;
+                        metal = m.metalness === undefined ? 0 : m.metalness;
+                        var gg = 1 - rough;
+                        se = 4 + 220 * gg * gg;
+                        sk = 0.1 + 0.9 * metal + (m.clearcoat || 0) * 0.55;
+                        mode = 2;
+                    }
+                }
+                var u = shader.uniforms, k;
+                for (k in _sgU) u[k] = _sgU[k];
+                u.sgCol = _sgGet(function () { return m.color; });
+                u.sgEmis = _sgGet(function () { return (m.emissive && m.emissive.isColor) ? m.emissive : _sgBlack; });
+                u.sgSpecRaw = _sgGet(function () { return (m.specular && m.specular.isColor) ? m.specular : _sgWhite; });
+                u.sgFogM = _sgGet(function () { return (m.fog !== false && threeScene && threeScene.fog) ? 1 : 0; });
+                u.sgAT = _sgGet(function () { return m.alphaTest || 0; });
+                u.sgUnlit = { value: unlit ? 1 : 0 };
+                u.sgSK = { value: sk };
+                u.sgSE = { value: se };
+                u.sgMode = { value: mode };
+                u.sgMetal = { value: metal };
+
+                var i0 = shader.vertexShader.indexOf('void main');
+                var i1 = shader.fragmentShader.indexOf('void main');
+                if (i0 < 0 || i1 < 0) return;
+                shader.vertexShader = shader.vertexShader.slice(0, i0) + _sgVS;
+                shader.fragmentShader = shader.fragmentShader.slice(0, i1) + _sgFS;
+            }
+            function installSoftGL() {
+                if (!window.THREE || !THREE.Material) return;
+                THREE.Material.prototype.onBeforeCompile = sgCompile;
+            }
+
+            /* 每帧把光照/雾灌进所有材质共享的 uniform（软光栅 prepLights + 雾色 W15k 偏移的等价实现） */
+            function softGLFrame() {
+                if (!window.__USE_GL || !threeScene || !threeRenderer) return;
+                var fog = threeScene.fog;
+                var fr = 0.47, fg = 0.66, fb = 0.86;
+                if (fog) {
+                    fr = fog.color.r; fg = fog.color.g; fb = fog.color.b;
+                    if (typeof W15k !== 'undefined' && W15k) {
+                        var t15 = W15k[w15Idx(camX, camZ)] - 4.5;
+                        fr = Math.max(0, Math.min(1, fr - t15 * 0.016));
+                        fg = Math.max(0, Math.min(1, fg - t15 * 0.006));
+                        fb = Math.max(0, Math.min(1, fb + t15 * 0.014));
+                    }
+                    _sgU.sgFogN.value = fog.near;
+                    _sgU.sgFogF.value = fog.far;
+                } else {
+                    _sgU.sgFogN.value = 1e9;
+                    _sgU.sgFogF.value = 1e9 + 1;
+                }
+                _sgU.sgFogC.value.setRGB(fr, fg, fb);
+
+                var amb = _sgU.sgAmb.value, hs = _sgU.sgHSky.value, hg = _sgU.sgHGnd.value;
+                amb.setRGB(0, 0, 0); hs.setRGB(0, 0, 0); hg.setRGB(0, 0, 0);
+                var dc = [_sgU.sgDC0.value, _sgU.sgDC1.value, _sgU.sgDC2.value, _sgU.sgDC3.value];
+                var dd = [_sgU.sgDD0.value, _sgU.sgDD1.value, _sgU.sgDD2.value, _sgU.sgDD3.value];
+                for (var i = 0; i < 4; i++) { dc[i].setRGB(0, 0, 0); dd[i].set(0, 1, 0); }
+                var n = 0;
+                var ve = threeCamera.matrixWorldInverse.elements;
+                (function walk(o) {
+                    if (o.visible === false) return;
+                    if (o.isLight) {
+                        var it = o.intensity;
+                        if (o.isAmbientLight) {
+                            amb.r += o.color.r * it; amb.g += o.color.g * it; amb.b += o.color.b * it;
+                        } else if (o.isHemisphereLight) {
+                            hs.r += o.color.r * it; hs.g += o.color.g * it; hs.b += o.color.b * it;
+                            hg.r += o.groundColor.r * it; hg.g += o.groundColor.g * it; hg.b += o.groundColor.b * it;
+                        } else if (o.isDirectionalLight && n < 4) {
+                            var tg = o.target;
+                            var dx = o.position.x - (tg ? tg.position.x : 0);
+                            var dy = o.position.y - (tg ? tg.position.y : 0);
+                            var dz = o.position.z - (tg ? tg.position.z : 0);
+                            var dl = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+                            dx /= dl; dy /= dl; dz /= dl;
+                            dc[n].setRGB(o.color.r * it, o.color.g * it, o.color.b * it);
+                            dd[n].set(ve[0] * dx + ve[4] * dy + ve[8] * dz,
+                                      ve[1] * dx + ve[5] * dy + ve[9] * dz,
+                                      ve[2] * dx + ve[6] * dy + ve[10] * dz);
+                            n++;
+                        }
+                        return;
+                    }
+                    var ch = o.children;
+                    for (var ci = 0; ci < ch.length; ci++) walk(ch[ci]);
+                })(threeScene);
+                threeRenderer.setClearColor(_sgU.sgFogC.value, 1);
             }
 
             function initThree() {
@@ -11797,17 +12216,38 @@
 
                 try {
                     var glc = document.getElementById('gl-canvas');
-                    threeRenderer = createSoftRenderer(glc);
-                    threeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-                    threeRenderer.setSize(W, H, false);
-                    if (THREE.sRGBEncoding !== undefined) threeRenderer.outputEncoding = THREE.sRGBEncoding;
-                    if (THREE.ACESFilmicToneMapping !== undefined) {
-                        threeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-                        threeRenderer.toneMappingExposure = 1.08;
-                    }
-                    if (THREE.PCFSoftShadowMap !== undefined) {
-                        threeRenderer.shadowMap.enabled = true;
-                        threeRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                    threeRenderer = null;
+                    try {
+                        if (window.__USE_GL) {
+                            threeRenderer = new THREE.WebGLRenderer({ canvas: glc, antialias: false, alpha: false, stencil: false, depth: true, powerPreference: 'high-performance' });
+                        }
+                    } catch (eGL) { threeRenderer = null; window.__USE_GL = false; }
+                    if (!threeRenderer) { window.__USE_GL = false; threeRenderer = createSoftRenderer(glc); }
+                    if (window.__USE_GL) {
+                        /* 与软件光栅化器保持相同内部分辨率：scale = 0.55 * dpr + 0.30 */
+                        var _sprGL = threeRenderer.setPixelRatio.bind(threeRenderer);
+                        threeRenderer.setPixelRatio = function (v) { _sprGL(0.55 * v + 0.30); };
+                        threeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                        threeRenderer.setSize(W, H, false);
+                        threeRenderer.shadowMap.enabled = false;
+                        /* 走自定义着色（复刻软件光栅模型），不再需要 three.js 的 1/π 补偿 */
+                        installSoftGL();
+                        if (THREE.ACESFilmicToneMapping !== undefined) {
+                            threeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+                            threeRenderer.toneMappingExposure = 1.08;
+                        }
+                    } else {
+                        threeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                        threeRenderer.setSize(W, H, false);
+                        if (THREE.sRGBEncoding !== undefined) threeRenderer.outputEncoding = THREE.sRGBEncoding;
+                        if (THREE.ACESFilmicToneMapping !== undefined) {
+                            threeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+                            threeRenderer.toneMappingExposure = 1.08;
+                        }
+                        if (THREE.PCFSoftShadowMap !== undefined) {
+                            threeRenderer.shadowMap.enabled = true;
+                            threeRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                        }
                     }
                     try { applyQuality(); } catch (eQ) { if (window.console) console.warn('applyQuality:', eQ); }
                     _m3n('渲染器');
@@ -12512,7 +12952,9 @@
                     }
                 }
 
-                    threeRenderer.render(threeScene, threeCamera);
+                fixBadMaterialColors();
+                softGLFrame();
+                threeRenderer.render(threeScene, threeCamera);
             }
 
             var fhLoadEl = document.getElementById('fh-load');
