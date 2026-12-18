@@ -89,6 +89,24 @@
                 (TEX_IMG_CB[key] = TEX_IMG_CB[key] || []).push(cb);
             }
             var PHOTO_TEX_CACHE = {};
+            var _lumCv = null, _lumCx = null;
+            /* 用 64×64 缩略图估算平均亮度，替代整幅逐像素扫描（快数十倍） */
+            function estimateLuminance(img) {
+                try {
+                    if (!_lumCv) {
+                        _lumCv = document.createElement('canvas');
+                        _lumCv.width = _lumCv.height = 64;
+                        _lumCx = _lumCv.getContext('2d', { willReadFrequently: true });
+                    }
+                    _lumCx.clearRect(0, 0, 64, 64);
+                    _lumCx.drawImage(img, 0, 0, 64, 64);
+                    var d = _lumCx.getImageData(0, 0, 64, 64).data;
+                    var s = 0;
+                    for (var i = 0; i < d.length; i += 4) s += d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+                    var a = s / 4096;
+                    return a > 1 ? a : 128;
+                } catch (e) { return 128; }
+            }
             function makePhotoTex(key, targetLum, rep, gray, res) {
                 var R = res || 512;
                 var ck = key + '|' + targetLum + '|' + (rep ? rep[0] + 'x' + rep[1] : '') + '|' + (gray ? 1 : 0) + '|' + R;
@@ -98,14 +116,12 @@
                 if (!img || typeof THREE === 'undefined') return null;
                 try {
                     var c = document.createElement('canvas'); c.width = c.height = R;
-                    var g = c.getContext('2d');
+                    var g = c.getContext('2d', { willReadFrequently: true });
                     g.imageSmoothingEnabled = true;
                     g.imageSmoothingQuality = 'high';
                     g.drawImage(img, 0, 0, R, R);
                     var id = g.getImageData(0, 0, R, R), d = id.data;
-                    var sum = 0;
-                    for (var i = 0; i < d.length; i += 4) sum += d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
-                    var avg = sum / (R * R) || 128;
+                    var avg = estimateLuminance(img);
                     var CT = 1.55;
                     for (var j = 0; j < d.length; j += 4) {
                         var r = targetLum + (d[j] - avg) * CT, gg = targetLum + (d[j + 1] - avg) * CT, bb = targetLum + (d[j + 2] - avg) * CT;

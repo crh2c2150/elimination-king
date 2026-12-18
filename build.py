@@ -3,12 +3,25 @@
 """把 src/ 与 assets/ 合并成单文件游戏：淘汰之王.html，并用 MD5 校验完整性。"""
 import base64
 import hashlib
+import json
 import os
 import re
 import sys
 
-EXPECT_MD5 = "0d026542f04dd365af9edb2302b2d29d"
+EXPECT_MD5 = "1734dc014161a8ad325f03eca512ce3a"
 OUT = "淘汰之王.html"
+
+# 音频分片不进主脚本：改以 <script type="text/plain"> 原文存放，
+# 避免 V8 逐字词法分析 25 MB 字符串（实测可省约 1 秒启动时间）。
+AUDIO_SPECS = {
+    "assets/bgm.b64": ("BGM_B64", "bgm"),
+    "assets/sfx.b64": ("SFX_B64", "sfx"),
+    "assets/bgm_2.b64": ("BGM_B64_2", "bgm2"),
+    "assets/sfx_2.b64": ("SFX_B64_2", "sfx2"),
+}
+AUDIO_INLINE_RE = re.compile(
+    r"""["']?([A-Za-z_][\w]*)["']?\s*:\s*(['"])data:(audio/[\w/+.-]+;base64,)([A-Za-z0-9+/=\s]+)\2"""
+)
 
 SEGMENTS = [
     "src/00_head.html",
@@ -30,10 +43,10 @@ SEGMENTS = [
     "assets/w15_height.b64",
     "assets/w15_type.b64",
     "assets/w15_road.b64",
-    "assets/w15_detail.b64",
     "assets/w15_mask.b64",
     "assets/w15_biome.b64",
     "assets/w17_height.b64",
+    "src/55_roads.js",
     "src/60_game_tail.js",
 ]
 
@@ -58,6 +71,19 @@ def update_expect(digest):
 AUDIO_RE = re.compile(
     r"""["']?([A-Za-z_][\w]*)["']?\s*:\s*(['"])data:audio/[\w/+.-]+;base64,([A-Za-z0-9+/=\s]+)\2"""
 )
+
+
+def iter_audio_entries(path, var):
+    with open(path, "r", encoding="utf-8") as f:
+        t = f.read()
+    m = re.match(r"\s*var\s+" + var + r"\s*=\s*(\{.*\})\s*;?\s*$", t, re.S)
+    if not m:
+        raise SystemExit("音频分片解析失败：" + path)
+    entries = AUDIO_INLINE_RE.findall(m.group(1))
+    if not entries:
+        raise SystemExit("音频条目解析失败：" + path)
+    for key, _q, mime, b64 in entries:
+        yield key, "data:%s%s" % (mime, re.sub(r"\s+", "", b64))
 
 
 def make_audio_js():
@@ -146,16 +172,47 @@ def main():
     tmp = OUT + ".tmp"
     h = hashlib.md5()
     total = 0
+    audio_blocks = []
+    audio_manifest = []
+
+    def emit(out, data):
+        nonlocal total
+        out.write(data)
+        h.update(data)
+        total += len(data)
+
+    last = SEGMENTS[-1]
+    anchor = "src/30_game_head.js"
+    # 预先解析音频条目（音频分片本身不写入主脚本）
+    for p in SEGMENTS:
+        if p in AUDIO_SPECS:
+            var, group = AUDIO_SPECS[p]
+            for key, url in iter_audio_entries(p, var):
+                eid = "fh-a-%d" % len(audio_blocks)
+                audio_blocks.append((eid, url))
+                audio_manifest.append([group, key, eid])
     with open(tmp, "wb") as out:
         for p in SEGMENTS:
+            if p == anchor and audio_manifest:
+                # 音频纯文本块放在主脚本之前：解析阶段就能一次性读完，不与加载逻辑抢主线程
+                emit(out, ("<script>window.__FH_AUDIO=%s;</script>\n" % json.dumps(audio_manifest, separators=(",", ":"))).encode("utf-8"))
+                for eid, url in audio_blocks:
+                    emit(out, ('<script type="text/plain" id="%s">%s</script>\n' % (eid, url)).encode("utf-8"))
+            if p == last:
+                with open(p, "rb") as f:
+                    tail = f.read()
+                cut = tail.rindex(b"</body>")
+                emit(out, tail[:cut])
+                emit(out, tail[cut:])
+                continue
+            if p in AUDIO_SPECS:
+                continue
             with open(p, "rb") as f:
                 while True:
                     chunk = f.read(1 << 20)
                     if not chunk:
                         break
-                    out.write(chunk)
-                    h.update(chunk)
-                    total += len(chunk)
+                    emit(out, chunk)
 
     digest = h.hexdigest()
     print("合并完成：%.2f MB，MD5 = %s" % (total / 1e6, digest))

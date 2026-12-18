@@ -17,8 +17,8 @@ src/50_audio_loader.js
 assets/w15_height.b64
 assets/w15_type.b64
 assets/w15_road.b64
-assets/w15_detail.b64
 assets/w15_mask.b64
 assets/w15_biome.b64
 assets/w17_height.b64
+src/55_roads.js
 src/60_game_tail.js

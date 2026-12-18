@@ -40,6 +40,9 @@
         #home-screen:not(.hidden) ~ #speedo,
         #home-screen:not(.hidden) ~ #status-message,
         #home-screen:not(.hidden) ~ #kill-feed,
+        /* 聊天仅在联机房间内出现 */
+        body:not(.online-mode) #chat-btn,
+        body:not(.online-mode) #chat-panel { display: none !important; }
         #home-screen:not(.hidden) ~ #chat-btn,
         #home-screen:not(.hidden) ~ #chat-panel,
         #home-screen:not(.hidden) ~ #drift-chip,
@@ -462,6 +465,7 @@
         .menu-btn:hover .btn-content::before { color: #ffd257; text-shadow: 0 0 10px rgba(255,210,87,0.85); }
         .menu-btn .icon { font-size: 1.35rem; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.5)); }
         .menu-btn .btn-content { display: flex; flex-direction: column; align-items: center; }
+        .menu-btn .btn-sub { font-size: 0.62rem; font-weight: 500; letter-spacing: 0.05em; opacity: 0.74; margin-top: 2px; }
         #home-screen .menu { counter-reset: fhm; }
         .menu-btn { counter-increment: fhm; }
         .menu-btn .btn-content::before {
@@ -1289,7 +1293,9 @@
             </div>
             <div class="menu-btn" id="menu-resume" style="display:none;">
                 <span class="icon">▶️</span>
-                <div class="btn-content">继续任务</div>
+                <div class="btn-content">继续任务
+                    <div class="btn-sub"></div>
+                </div>
             </div>
             <div class="menu-sec">进度 · 奖励</div>
             <div class="menu-btn primary" id="menu-level">

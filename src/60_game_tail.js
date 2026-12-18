@@ -42,7 +42,7 @@
                 var W15_READY = Promise.resolve().then(function() {
                     if (typeof DecompressionStream === 'undefined') throw 0;
                     var jobs = [
-                        ['H', W15_H, Uint16Array, 2], ['T', W15_T, Uint8Array, 1], ['D', W15_D, Uint16Array, 2],
+                        ['H', W15_H, Uint16Array, 2], ['T', W15_T, Uint8Array, 1],
                         ['R', W15_R, Uint16Array, 2], ['M', W15_M, Uint8Array, 1], ['K', W15_K, Uint8Array, 1],
                         ['Z', W17_HZ, Uint16Array, 2]
                     ];
@@ -51,13 +51,14 @@
                     })).then(function(res) {
                         var d = {};
                         for (var di = 0; di < jobs.length; di++) d[jobs[di][0]] = res[di] ? w15decode(res[di], jobs[di][2], jobs[di][3]) : null;
-                        W15h = d.H; W15t = d.T; W15d = d.D;
+                        W15h = d.H; W15t = d.T; W15d = null;
                         W15r = d.R; W15m = d.M; W15k = d.K; W17hz = d.Z;
                         for (var hi = 0; hi < W15h.length; hi++) {
                             var hv = W15h[hi];
                             W15h[hi] = hv <= 600 ? (hv * 0.5) : (300 + (hv - 600) * 0.85);
                         }
-                        W15_H = W15_T = W15_D = W15_R = W15_M = W15_K = W17_HZ = '';
+                        W15_H = W15_T = W15_R = W15_M = W15_K = W17_HZ = '';
+                        try { buildRoadNetwork(); } catch (eRoad) { if (window.console) console.error('road gen failed:', eRoad); }
                     });
                 });
                 function w15Idx(x, z) {
@@ -196,19 +197,33 @@
                 var n = GRID_RES * GRID_RES;
                 colorGrid = new Uint8Array(n * 3);
                 var i, o, c;
+                var terrRGB = new Array(TERRAIN_KEYS.length);
+                for (var ri = 0; ri < TERRAIN_KEYS.length; ri++) terrRGB[ri] = parseRGB(TERRAIN[TERRAIN_KEYS[ri]].color);
                 for (i = 0; i < n; i++) {
-                    c = parseRGB(TERRAIN[TERRAIN_KEYS[terrainGrid[i]]].color);
+                    c = terrRGB[terrainGrid[i]];
                     o = i * 3;
                     colorGrid[o] = c[0]; colorGrid[o + 1] = c[1]; colorGrid[o + 2] = c[2];
                 }
+                var idxW0 = TERRAIN_IDX.water, idxA0 = TERRAIN_IDX.asphalt, idxS0 = TERRAIN_IDX.snow;
                 for (i = 0; i < n; i++) {
-                    var cg1 = (noiseHash(i % GRID_RES, (i / GRID_RES) | 0) - 0.5) * 26;
-                    var cg2 = (noiseHash(((i % GRID_RES) >> 3) + 91, (((i / GRID_RES) | 0) >> 3) + 17) - 0.5) * 30;
-                    var nv = cg1 + cg2;
+                    var gx0 = i % GRID_RES, gy0 = (i / GRID_RES) | 0;
+                    var cg1 = (noiseHash(gx0, gy0) - 0.5) * 28;
+                    var cg2 = (noiseHash((gx0 >> 3) + 91, (gy0 >> 3) + 17) - 0.5) * 34;
+                    var cg3 = (noiseHash((gx0 >> 5) + 311, (gy0 >> 5) + 57) - 0.5) * 26;
+                    var nv = cg1 + cg2 + cg3;
                     o = i * 3;
-                    colorGrid[o] = Math.max(0, Math.min(255, colorGrid[o] + nv));
-                    colorGrid[o + 1] = Math.max(0, Math.min(255, colorGrid[o + 1] + nv));
-                    colorGrid[o + 2] = Math.max(0, Math.min(255, colorGrid[o + 2] + nv * 0.9));
+                    var st0 = terrainGrid[i], hh0 = heightGrid[i], eT = 0;
+                    /* 海拔带来的干湿/冷暖过渡：低地更润更绿，高地更干更暖 */
+                    if (st0 !== idxW0 && st0 !== idxA0 && st0 !== idxS0) {
+                        eT = (hh0 - 30) * 0.55;
+                        if (eT > 20) eT = 20; else if (eT < -14) eT = -14;
+                    }
+                    var r0 = colorGrid[o] + nv + eT;
+                    var g0 = colorGrid[o + 1] + nv + eT * 0.55;
+                    var b0 = colorGrid[o + 2] + nv * 0.9 - eT * 0.6;
+                    colorGrid[o] = r0 < 0 ? 0 : (r0 > 255 ? 255 : r0);
+                    colorGrid[o + 1] = g0 < 0 ? 0 : (g0 > 255 ? 255 : g0);
+                    colorGrid[o + 2] = b0 < 0 ? 0 : (b0 > 255 ? 255 : b0);
                 }
                 var smoothGrid = new Uint8Array(colorGrid);
                 var wts = [1, 2, 1, 2, 4, 2, 1, 2, 1];
@@ -243,6 +258,68 @@
                     }
                 }
                 colorGrid = smoothGrid;
+                paintRiverBanks();
+            }
+
+            /* 河流：按水深做明暗过渡，并在岸边铺出沙石浅滩，让河岸更接近真实冲积岸线 */
+            function paintRiverBanks() {
+                if (!colorGrid || !heightGrid) return;
+                var GR = GRID_RES;
+                var idxWater = TERRAIN_IDX.water;
+                var idxAsphalt = TERRAIN_IDX.asphalt;
+                if (idxWater === undefined) return;
+                var wy, wx, wid, o, dy, dx, yy, xx, nid;
+                for (wy = 0; wy < GR; wy++) {
+                    for (wx = 0; wx < GR; wx++) {
+                        wid = wy * GR + wx;
+                        if (terrainGrid[wid] !== idxWater) continue;
+                        var landMax = -1e9, hasLand = false;
+                        for (dy = -2; dy <= 2; dy++) {
+                            yy = wy + dy; if (yy < 0 || yy >= GR) continue;
+                            for (dx = -2; dx <= 2; dx++) {
+                                xx = wx + dx; if (xx < 0 || xx >= GR) continue;
+                                nid = yy * GR + xx;
+                                if (terrainGrid[nid] === idxWater) continue;
+                                var hh = heightGrid[nid];
+                                if (hh > landMax) landMax = hh;
+                                hasLand = true;
+                            }
+                        }
+                        var depth = hasLand ? landMax - heightGrid[wid] : 0;
+                        if (depth < 0) depth = 0;
+                        var df = depth / 14; if (df > 1) df = 1;
+                        o = wid * 3;
+                        colorGrid[o] = 74 + (14 - 74) * df;
+                        colorGrid[o + 1] = 172 + (58 - 172) * df;
+                        colorGrid[o + 2] = 178 + (120 - 178) * df;
+                    }
+                }
+                var shore = [208, 192, 160];
+                var out2 = new Uint8Array(colorGrid);
+                for (wy = 0; wy < GR; wy++) {
+                    for (wx = 0; wx < GR; wx++) {
+                        wid = wy * GR + wx;
+                        var t = terrainGrid[wid];
+                        if (t === idxWater || t === idxAsphalt) continue;
+                        var best = 9;
+                        for (dy = -2; dy <= 2; dy++) {
+                            yy = wy + dy; if (yy < 0 || yy >= GR) continue;
+                            for (dx = -2; dx <= 2; dx++) {
+                                xx = wx + dx; if (xx < 0 || xx >= GR) continue;
+                                if (terrainGrid[yy * GR + xx] !== idxWater) continue;
+                                var man = Math.abs(dx) + Math.abs(dy);
+                                if (man < best) best = man;
+                            }
+                        }
+                        if (best > 2) continue;
+                        var k = best <= 1 ? 0.55 : 0.22;
+                        o = wid * 3;
+                        out2[o] = colorGrid[o] + (shore[0] - colorGrid[o]) * k;
+                        out2[o + 1] = colorGrid[o + 1] + (shore[1] - colorGrid[o + 1]) * k;
+                        out2[o + 2] = colorGrid[o + 2] + (shore[2] - colorGrid[o + 2]) * k;
+                    }
+                }
+                colorGrid = out2;
             }
             function getTerrainColor(x, z) {
                 if (!colorGrid) return parseRGB(TERRAIN[getTerrainType(x, z)].color);
@@ -443,8 +520,6 @@
 
             function generateBuildings() {
                 buildings = [];
-                var attempts = 0;
-                var maxAttempts = BUILDING_COUNT * 6;
                 var STYLES = [
                     { style: 'modern',  color: '#5a6a7a', roof: '#2a3a4a', w: [14, 26], d: [14, 26], h: [30, 70], tex: 'concrete' },
                     { style: 'modern',  color: '#7a8a9a', roof: '#3a4a5a', w: [12, 22], d: [12, 22], h: [40, 90], tex: 'stucco' },
@@ -466,79 +541,64 @@
                     { style: 'house',   color: '#9a948a', roof: '#5a5048', w: [13, 22], d: [11, 18], h: [8, 16],  tex: 'rock_cliff' },
                     { style: 'villa',   color: '#d8d4cc', roof: '#9a9aa2', w: [16, 26], d: [14, 24], h: [10, 18], tex: 'marble_plaza' }
                 ];
-                var roadPick = 0;
-                while (buildings.length < BUILDING_COUNT * 1.6 && attempts < maxAttempts * 3) {
+                var rndB = roadRng(0xB11D00);
+                var target = Math.round(BUILDING_COUNT * 1.45);
+                var attempts = 0;
+                var maxAttempts = target * 60;
+                if (!roadStreets.length) {
+                    /* 兜底：路网缺失时按城镇中心生成简易街道 */
+                    for (var fb0 = 0; fb0 < roadTowns.length; fb0++) {
+                        var ft = roadTowns[fb0], fr = ft.r;
+                        roadStreets.push({ ax: ft.x - fr, az: ft.z, bx: ft.x + fr, bz: ft.z, town: fb0 });
+                        roadStreets.push({ ax: ft.x, az: ft.z - fr, bx: ft.x, bz: ft.z + fr, town: fb0 });
+                    }
+                }
+                if (!roadStreets.length) return;
+                while (buildings.length < target && attempts < maxAttempts) {
                     attempts++;
-                    var x = 0, z = 0, rot = 0, alongRoad = false, placed = false;
-                    if (Math.random() < 0.8) {
-                        for (var rp = 0; rp < 30 && !placed; rp++) {
-                            var rx = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
-                            var rz = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
-                            if (!isOnRoad(rx, rz)) continue;
-                            var hRoad = isOnRoad(rx - 8, rz) && isOnRoad(rx + 8, rz);
-                            var vRoad = !hRoad && isOnRoad(rx, rz - 8) && isOnRoad(rx, rz + 8);
-                            if (!hRoad && !vRoad) continue;
-                            for (var ot = 0; ot < 6 && !placed; ot++) {
-                                var off = 32 + Math.random() * 48;
-                                var sd = Math.random() < 0.5 ? -1 : 1;
-                                var al = (Math.random() - 0.5) * 70;
-                                var px = hRoad ? rx + al : rx + sd * off;
-                                var pz = hRoad ? rz + sd * off : rz + al;
-                                if (isOnRoad(px, pz)) continue;
-                                var dc = Math.sqrt(px * px + pz * pz);
-                                if (dc < WORLD_SIZE * 0.10 || dc > WORLD_SIZE * 0.7) continue;
-                                var ptt = getTerrainType(px, pz);
-                                if (ptt !== 'grass' && ptt !== 'plateau' && ptt !== 'gravel' && ptt !== 'forest') continue;
-                                if (isOnMountain(px, pz)) continue;
-                                var pClose = false;
-                                for (var cb = 0; cb < buildings.length; cb++) {
-                                    var cbx = buildings[cb].x - px, cbz = buildings[cb].z - pz;
-                                    if (cbx * cbx + cbz * cbz < 640) { pClose = true; break; }
-                                }
-                                if (pClose) continue;
-                                x = px; z = pz;
-                                rot = hRoad ? (Math.random() < 0.5 ? 0 : Math.PI)
-                                     : (Math.random() < 0.5 ? Math.PI / 2 : Math.PI * 1.5);
-                                alongRoad = true; placed = true;
-                                roadPick++;
-                            }
-                        }
+                    var st = roadStreets[(rndB() * roadStreets.length) | 0];
+                    if (!st) break;
+                    var sdx = st.bx - st.ax, sdz = st.bz - st.az;
+                    var sLen = Math.sqrt(sdx * sdx + sdz * sdz);
+                    if (sLen < 1) continue;
+                    var t01 = 0.06 + rndB() * 0.88;
+                    var sx = st.ax + sdx * t01, sz = st.az + sdz * t01;
+                    var nx = -sdz / sLen, nz = sdx / sLen;
+                    var side = rndB() < 0.5 ? -1 : 1;
+                    var off = 27 + rndB() * 30;
+                    var px = sx + nx * side * off, pz = sz + nz * side * off;
+                    var dc = Math.sqrt(px * px + pz * pz);
+                    if (dc < WORLD_SIZE * 0.05 || dc > WORLD_SIZE * 0.78) continue;
+                    if (isOnRoad(px, pz)) continue;
+                    if (isOnMountain(px, pz)) continue;
+                    var ptt = getTerrainType(px, pz);
+                    if (ptt !== 'grass' && ptt !== 'plateau' && ptt !== 'gravel' &&
+                        ptt !== 'forest' && ptt !== 'hill' && ptt !== 'dirt') continue;
+                    if (getTerrainHeight(px, pz) > 150) continue;
+                    var pClose = false;
+                    for (var cb = 0; cb < buildings.length; cb++) {
+                        var cbx = buildings[cb].x - px, cbz = buildings[cb].z - pz;
+                        if (cbx * cbx + cbz * cbz < 520) { pClose = true; break; }
                     }
-                    if (!placed) {
-                        for (var rq = 0; rq < 12 && !placed; rq++) {
-                            var x2 = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
-                            var z2 = (Math.random() - 0.5) * WORLD_SIZE * 1.6;
-                            var dc2 = Math.sqrt(x2 * x2 + z2 * z2);
-                            if (dc2 < WORLD_SIZE * 0.10 || dc2 > WORLD_SIZE * 0.7) continue;
-                            if (isOnRoad(x2, z2) || isOnMountain(x2, z2)) continue;
-                            var rtt = getTerrainType(x2, z2);
-                            if (rtt !== 'grass' && rtt !== 'plateau' && rtt !== 'gravel' && rtt !== 'forest') continue;
-                            var rClose = false;
-                            for (var cb2 = 0; cb2 < buildings.length; cb2++) {
-                                var rbx = buildings[cb2].x - x2, rbz = buildings[cb2].z - z2;
-                                if (rbx * rbx + rbz * rbz < 640) { rClose = true; break; }
-                            }
-                            if (rClose) continue;
-                            x = x2; z = z2; rot = Math.random() * Math.PI * 2; placed = true;
-                        }
-                    }
-                    if (!placed) continue;
-                    if (buildings.length >= BUILDING_COUNT && !(x < -1200 && z > 1200)) continue;
-                    var st = STYLES[Math.floor(Math.random() * STYLES.length)];
-                    var jc = (Math.random() - 0.5) * 30;
+                    if (pClose) continue;
+                    /* 面朝街道 */
+                    var fx2 = -nx * side, fz2 = -nz * side;
+                    var rot = Math.atan2(fx2, fz2);
+                    var st2 = STYLES[Math.floor(rndB() * STYLES.length)];
+                    var jc = (rndB() - 0.5) * 30;
                     buildings.push({
-                        x: x, z: z, y: groundH(x, z),
-                        w: st.w[0] + Math.random() * (st.w[1] - st.w[0]),
-                        d: st.d[0] + Math.random() * (st.d[1] - st.d[0]),
-                        h: st.h[0] + Math.random() * (st.h[1] - st.h[0]),
-                        color: shadeColor(st.color, jc),
-                        roofColor: shadeColor(st.roof, jc * 0.5),
-                        wallTex: st.tex,
-                        windowColor: Math.random() < 0.5 ? '#ffaa44' : '#aaccff',
+                        x: px, z: pz, y: groundH(px, pz),
+                        w: st2.w[0] + rndB() * (st2.w[1] - st2.w[0]),
+                        d: st2.d[0] + rndB() * (st2.d[1] - st2.d[0]),
+                        h: st2.h[0] + rndB() * (st2.h[1] - st2.h[0]),
+                        color: shadeColor(st2.color, jc),
+                        roofColor: shadeColor(st2.roof, jc * 0.5),
+                        wallTex: st2.tex,
+                        windowColor: rndB() < 0.5 ? '#ffaa44' : '#aaccff',
                         floors: 0, windowCols: 0,
-                        style: st.style,
+                        style: st2.style,
                         rot: rot,
-                        seed: Math.random() * 1000
+                        seed: rndB() * 1000
                     });
                     var b = buildings[buildings.length - 1];
                     b.floors = Math.max(1, Math.floor(b.h / 4));
@@ -646,6 +706,7 @@
                 speed: 0, maxSpeed: 150, accel: 0.5, steer: 0.04,
                 level: 1, alive: true, inH2H: false,
                 color: CAR_PACKS[0].color, pitchAngle: 0, rollAngle: 0,
+                wheelOff: [0, 0, 0, 0],
                 currentTerrain: 'asphalt', smoothY: 0,
                 carConfig: CAR_PACKS[0],
                 customColor: null,
@@ -773,6 +834,106 @@
                 var msg = '📈 排位 ' + (delta >= 0 ? '+' : '') + delta + ' · ' + after + ' ' + rankedMMR;
                 if (before !== after) msg = '🎖️ 段位晋升 → ' + after + '！ ' + msg;
                 showMsg(msg, 4000);
+            }
+
+            /* ---------- 排位光柱：地图上随机生成，抵达即可获得排位积分 ---------- */
+            var rankPillars = [];
+            var RANK_PILLAR_N = 12;
+            var RANK_PILLAR_PTS = 20;
+            var RANK_PILLAR_R = 26;
+
+            function clearRankPillars() {
+                rankPillars = [];
+                if (T3 && T3.rankGrp && threeScene) {
+                    threeScene.remove(T3.rankGrp);
+                    T3.rankGrp.traverse(function(n) {
+                        if (n.isMesh) { if (n.geometry) n.geometry.dispose(); if (n.material) n.material.dispose(); }
+                    });
+                }
+                if (T3) T3.rankGrp = null;
+            }
+
+            function spawnRankPillars() {
+                clearRankPillars();
+                if (!rankedMatch || !three3dReady || !threeScene || !window.THREE) return;
+                var rnd = roadRng(0x9A7110);
+                var grp = new THREE.Group();
+                var beamGeo = new THREE.CylinderGeometry(9, 15, 520, 16, 1, true);
+                var beamMat = new THREE.MeshBasicMaterial({
+                    color: 0xffd257, transparent: true, opacity: 0.5, side: THREE.DoubleSide,
+                    depthWrite: false, blending: THREE.AdditiveBlending, fog: false
+                });
+                var coreGeo = new THREE.CylinderGeometry(3.4, 5.4, 520, 10, 1, true);
+                var coreMat = new THREE.MeshBasicMaterial({
+                    color: 0xfff8e2, transparent: true, opacity: 0.85, side: THREE.DoubleSide,
+                    depthWrite: false, blending: THREE.AdditiveBlending, fog: false
+                });
+                var ringGeo = new THREE.RingGeometry(12, 24, 44);
+                ringGeo.rotateX(-Math.PI / 2);
+                var ringMat = new THREE.MeshBasicMaterial({
+                    color: 0xffe9a3, transparent: true, opacity: 0.85, side: THREE.DoubleSide,
+                    depthWrite: false, blending: THREE.AdditiveBlending, fog: false
+                });
+                var tries = 0;
+                while (rankPillars.length < RANK_PILLAR_N && tries < 900) {
+                    tries++;
+                    var ang = rnd() * Math.PI * 2;
+                    var rad = WORLD_SIZE * (0.10 + rnd() * 0.58);
+                    var px = Math.cos(ang) * rad, pz = Math.sin(ang) * rad;
+                    if (isOnMountain(px, pz)) continue;
+                    var tt = getTerrainType(px, pz);
+                    if (tt === 'water' || tt === 'mountain' || tt === 'snow') continue;
+                    if (getTerrainHeight(px, pz) > 150) continue;
+                    var dup = false;
+                    for (var i = 0; i < rankPillars.length; i++) {
+                        var ddx = rankPillars[i].x - px, ddz = rankPillars[i].z - pz;
+                        if (ddx * ddx + ddz * ddz < 1100 * 1100) { dup = true; break; }
+                    }
+                    if (dup) continue;
+                    var py = getTerrainHeight(px, pz);
+                    var beam = new THREE.Mesh(beamGeo, beamMat);
+                    beam.position.set(px, py + 260, pz);
+                    grp.add(beam);
+                    var core = new THREE.Mesh(coreGeo, coreMat);
+                    core.position.set(px, py + 260, pz);
+                    grp.add(core);
+                    var ring = new THREE.Mesh(ringGeo, ringMat);
+                    ring.position.set(px, py + 1.5, pz);
+                    grp.add(ring);
+                    rankPillars.push({ x: px, z: pz, y: py, beam: beam, core: core, ring: ring, taken: false });
+                }
+                T3.rankGrp = grp;
+                T3.rankBeamMat = beamMat;
+                T3.rankRingMat = ringMat;
+                threeScene.add(grp);
+            }
+
+            function updateRankPillars() {
+                if (!rankedMatch || !rankPillars.length) return;
+                var t = (typeof performance !== 'undefined' && performance.now) ? performance.now() * 0.001 : 0;
+                var pulse = 0.72 + Math.sin(t * 3.4) * 0.28;
+                if (T3.rankBeamMat) T3.rankBeamMat.opacity = 0.26 + pulse * 0.14;
+                if (T3.rankRingMat) T3.rankRingMat.opacity = 0.5 + pulse * 0.4;
+                if (!player.alive || !gameActive) return;
+                for (var i = 0; i < rankPillars.length; i++) {
+                    var p = rankPillars[i];
+                    if (p.taken) continue;
+                    var dx = p.x - player.x, dz = p.z - player.z;
+                    if (dx * dx + dz * dz <= RANK_PILLAR_R * RANK_PILLAR_R) {
+                        p.taken = true;
+                        if (p.beam) p.beam.visible = false;
+                        if (p.core) p.core.visible = false;
+                        if (p.ring) p.ring.visible = false;
+                        rankedMMR = Math.max(0, rankedMMR + RANK_PILLAR_PTS);
+                        saveMMR();
+                        refreshRankUI();
+                        var left = 0;
+                        for (var j = 0; j < rankPillars.length; j++) if (!rankPillars[j].taken) left++;
+                        showMsg('⭐ 抵达光柱 +' + RANK_PILLAR_PTS + ' 排位积分 · ' + rankTier(rankedMMR).name + ' ' +
+                                rankedMMR + ' · 剩余光柱 ' + left, 3600);
+                        playSfx('go', 0.8);
+                    }
+                }
             }
 
             function crMul() {
@@ -1396,7 +1557,6 @@
             var LEVEL_TOTAL = 100;
             var levelGoal = null;
             var pendingLevel = null;
-            var pendingResume = null;
             var lastMissionSave = 0;
             var lastLevelRetry = null;
             var LEVEL_TYPES = ['sprint', 'time', 'drift', 'speed'];
@@ -1436,11 +1596,7 @@
                     wps: null, lastDrift: 0 };
                 if (cfg.wps) g.wps = buildWaypoints(cfg.wps, cfg.straight);
                 levelGoal = g;
-                if (pendingResume) {
-                    g.have = pendingResume.have || 0;
-                    if (pendingResume.timeLeft) g.timeLeft = pendingResume.timeLeft;
-                    pendingResume = null;
-                }
+                /* 未通关退出的关卡一律重置：不恢复 have / timeLeft，其余存档保持不变 */
                 saveMission();
                 applyLevel(Math.min(15, Math.max(1, 1 + Math.floor((cfg.id || 10) / 7))), 0);
                 var chip = document.getElementById('level-chip');
@@ -1576,11 +1732,7 @@
             function saveMission() {
                 try {
                     if (levelGoal && levelGoal.n > 0) {
-                        localStorage.setItem('fh_mission', JSON.stringify({
-                            n: levelGoal.n,
-                            have: Math.round(levelGoal.have),
-                            timeLeft: Math.max(1, Math.round(levelGoal.timeLeft || 0))
-                        }));
+                        localStorage.setItem('fh_mission', JSON.stringify({ n: levelGoal.n }));
                         updateResumeBtn();
                     }
                 } catch (e) {}
@@ -1596,7 +1748,7 @@
                 if (m && m.n >= 1) {
                     el.style.display = '';
                     var sub = el.querySelector('.btn-sub');
-                    if (sub) sub.textContent = '第' + m.n + '关 · 进度 ' + (m.have || 0) + ' · 断点续关';
+                    if (sub) sub.textContent = '第' + m.n + '关 · 未通关 · 重新开始';
                 } else {
                     el.style.display = 'none';
                 }
@@ -1606,7 +1758,6 @@
             document.getElementById('menu-resume').addEventListener('click', function() {
                 var m = loadMission();
                 if (!m || !m.n) return;
-                pendingResume = { have: m.have || 0, timeLeft: m.timeLeft || 60 };
                 startLevel(m.n);
             });
 
@@ -1899,6 +2050,7 @@
                     if (worldGenState.done && postAssetsReady) {
                         document.getElementById('home-screen').classList.add('hidden');
                         init(mode);
+                        if (rankedMatch) spawnRankPillars(); else clearRankPillars();
                         gameActive = true;
                     } else {
                         if (fhLoadEl) {
@@ -2238,6 +2390,8 @@
                 if (fpsEl2) fpsEl2.style.display = (!isHost && onlineConnected) ? 'block' : 'none';
                 document.getElementById('create-room-btn').disabled = onlineConnected;
                 document.getElementById('join-room-btn').disabled = onlineConnected;
+                /* 聊天仅在联机房间中出现 */
+                document.body.classList.toggle('online-mode', !!onlineConnected);
             }
 
             function generateRoomId() {
@@ -3004,12 +3158,17 @@
                 treeGridMap = {};
                 for (var i = 0; i < trees.length; i++) {
                     var t = trees[i];
+                    if (t.breakable === undefined) t.breakable = ((i * 2654435761) >>> 0) % 1000 < 450;
                     var k = Math.floor(t.x / TREE_GRID_CELL) + '|' + Math.floor(t.z / TREE_GRID_CELL);
                     if (!treeGridMap[k]) treeGridMap[k] = [];
                     treeGridMap[k].push(t);
                 }
             }
+            var lastHitTree = null;
+            var treesFalling = [];
+            var _treeDummy = null;
             function checkCollision(x, z) {
+                lastHitTree = null;
                 var cx = Math.floor(x / TREE_GRID_CELL), cz = Math.floor(z / TREE_GRID_CELL);
                 for (var gx = cx - 1; gx <= cx + 1; gx++) {
                     for (var gz = cz - 1; gz <= cz + 1; gz++) {
@@ -3017,9 +3176,10 @@
                         if (!arr) continue;
                         for (var a = 0; a < arr.length; a++) {
                             var t = arr[a];
+                            if (t.broken) continue;
                             var dx = x - t.x;
                             var dz = z - t.z;
-                            if (dx * dx + dz * dz < 7.4) return true;
+                            if (dx * dx + dz * dz < 7.4) { lastHitTree = t; return true; }
                         }
                     }
                 }
@@ -3261,7 +3421,22 @@
                 var newZ = player.z + stepZ;
 
                 if (checkSweep(player.x, player.z, newX, newZ)) {
-                    player.speed *= 0.4;
+                    /* 撞树：足够快时把可折断的树直接撞倒 */
+                    var hitT = lastHitTree;
+                    var spd0 = Math.abs(player.speed);
+                    if (hitT && hitT.breakable && !hitT.broken && spd0 > 11) {
+                        hitT.broken = true;
+                        hitT.fallT = 0;
+                        hitT.fallDir = Math.atan2(fx, fz) + (Math.random() - 0.5) * 0.7;
+                        treesFalling.push(hitT);
+                        player.speed *= 0.72;
+                        addShake(0.7);
+                        spawnParticles(hitT.x, hitT.z, (hitT.y || 0) + 2.4, 'grass', 1.6, 'spark');
+                        spawnParticles(hitT.x, hitT.z, (hitT.y || 0) + 1.2, 'dirt', 1.1);
+                        showMsg('🌳 撞断了树！', 900);
+                    } else {
+                        player.speed *= 0.4;
+                    }
                     newX = player.x;
                     newZ = player.z;
                     addShake(0.5);
@@ -3274,25 +3449,34 @@
 
                 if (!player.simSusp) player.simSusp = { pitch: 0, roll: 0, pitchVel: 0, rollVel: 0 };
                 if (!player.airborne) {
-                    var wb = 2.6;
-                    var tw = 1.3;
-                    var hF = groundH(player.x + fx * wb, player.z + fz * wb);
-                    var hB = groundH(player.x - fx * wb, player.z - fz * wb);
-                    var hL = groundH(player.x - fz * tw, player.z + fx * tw);
-                    var hR = groundH(player.x + fz * tw, player.z - fx * tw);
-                    var bodyY = (hF + hB + hL + hR) * 0.25;
+                    /* 四个车轮各自采样地面高度：轮子始终贴地，只有车身做俯仰/侧倾 */
+                    var cfgP = player.carConfig || CAR_PACKS[0];
+                    var wb = (cfgP.bodyL || 4.5) * 0.31;
+                    var tw = (cfgP.bodyW || 2) * 0.5;
+                    var sA = fz * tw, sB = fx * tw, sC = fx * wb, sD = fz * wb;
+                    var wH = [
+                        groundH(player.x + sA - sC, player.z - sB - sD),
+                        groundH(player.x + sA + sC, player.z - sB + sD),
+                        groundH(player.x - sA - sC, player.z + sB - sD),
+                        groundH(player.x - sA + sC, player.z + sB + sD)
+                    ];
+                    var bodyY = (wH[0] + wH[1] + wH[2] + wH[3]) * 0.25;
                     var liftY = bodyLiftY(player.x, player.z, fx, fz, h);
                     if (bodyY < liftY) bodyY = liftY;
                     player.y = bodyY;
-                    var pitchTarget = Math.atan2(hF - hB, wb * 2);
-                    var rollTarget = Math.atan2(hR - hL, tw * 2) * 0.62;
+                    player.wheelOff = [wH[0] - bodyY, wH[1] - bodyY, wH[2] - bodyY, wH[3] - bodyY];
+                    var hFront = (wH[1] + wH[3]) * 0.5, hBack = (wH[0] + wH[2]) * 0.5;
+                    var hXp = (wH[0] + wH[1]) * 0.5, hXm = (wH[2] + wH[3]) * 0.5;
+                    var pitchTarget = Math.atan2(hFront - hBack, wb * 2);
+                    var rollTarget = Math.atan2(hXp - hXm, tw * 2) * 0.62;
                     if (Math.abs(player.speed) > 10) {
-                        rollTarget += -player.steerInput * 0.05;
+                        rollTarget += player.steerInput * 0.05;
                     }
                     SIM.suspensionStep(dt, player.simSusp, pitchTarget, rollTarget);
                     player.pitchAngle = player.simSusp.pitch;
                     player.rollAngle = player.simSusp.roll;
                 } else {
+                    player.wheelOff = [0, 0, 0, 0];
                     SIM.suspensionRelax(dt, player.simSusp);
                     player.pitchAngle = player.simSusp.pitch;
                     player.rollAngle = player.simSusp.roll;
@@ -4016,7 +4200,7 @@
                 var p = dayProgress;
                 var KN = { t: '#05051a', m: '#0a0a25', b: '#151530', g1: '#0a100a', g2: '#050a05', s: '#8899cc', x: 0.5, y: 0.1, i: 0.2 };
                 var KA = { t: '#3a2a4a', m: '#cc6633', b: '#ffaa55', g1: '#2a2010', g2: '#150a05', s: '#ff8844', x: 0.34, y: 0.3, i: 0.72 };
-                var KD = { t: '#1a3a6a', m: '#4a8acc', b: '#88bbee', g1: '#3a5a2a', g2: '#1a2a1a', s: '#ffeeaa', x: 0.5, y: 0.15, i: 1 };
+                var KD = { t: '#1c5cbf', m: '#5aa5e8', b: '#d9edfb', g1: '#4e7c31', g2: '#23391c', s: '#fff4d8', x: 0.5, y: 0.15, i: 1 };
                 var KS = { t: '#2a1a3a', m: '#ff5533', b: '#ffaa66', g1: '#2a1a0a', g2: '#0a0505', s: '#ff6633', x: 0.74, y: 0.32, i: 0.55 };
                 var a, c, t;
                 if (p < 0.12) { a = KN; c = KN; t = 0; }
@@ -4736,7 +4920,7 @@
             }
 
             function drawTree(screen, tree) {
-                if (!screen) return;
+                if (!screen || tree.broken) return;
                 var sc = screen.scale;
                 if (sc < 0.3) return;
                 var x = screen.x;
@@ -5498,7 +5682,7 @@
                     ctx.rotate(-player.pitchAngle * 0.24);
                 }
                 if (Math.abs(player.rollAngle) > 0.01) {
-                    ctx.rotate(-player.rollAngle * 0.32);
+                    ctx.rotate(-player.rollAngle * 0.16);
                 }
                 if (Math.abs(player.driftYaw) > 0.004) ctx.rotate(-player.driftYaw);
 
@@ -6217,7 +6401,7 @@
 
             function makeGrainTexture() {
                 var c = document.createElement('canvas'); c.width = c.height = 256;
-                var g = c.getContext('2d');
+                var g = c.getContext('2d', { willReadFrequently: true });
                 var s = document.createElement('canvas'); s.width = s.height = 64;
                 var sg = s.getContext('2d');
                 var simg = sg.createImageData(64, 64);
@@ -6254,6 +6438,13 @@
                 grd.addColorStop(1, colors.ground2);
                 g.fillStyle = grd;
                 g.fillRect(0, 0, w, h);
+                /* 地平线暖粉霞光：远处带上一层淡粉紫雾霭，接近地平线系列的通透感 */
+                var haze = g.createLinearGradient(0, h * 0.36, 0, h * 0.60);
+                haze.addColorStop(0, 'rgba(255,186,204,0)');
+                haze.addColorStop(0.5, 'rgba(255,182,198,0.34)');
+                haze.addColorStop(1, 'rgba(206,198,240,0.06)');
+                g.fillStyle = haze;
+                g.fillRect(0, h * 0.36, w, h * 0.24);
                 var sci = getTexImg('sky_clouds');
                 if (sci) {
                     g.save(); g.globalAlpha = 0.5;
@@ -6294,14 +6485,21 @@
                     g.beginPath(); g.arc(mx2 + 5, my2 + 4, 2, 0, Math.PI * 2); g.fill();
                 }
                 var ci = Math.floor(dayProgress * 100000);
-                for (var k = 0; k < 14; k++) {
+                for (var k = 0; k < 24; k++) {
                     var rx = noiseHash(k * 13 + 1, ci % 97) * w;
-                    var ry = 20 + noiseHash(k * 7 + 5, ci % 89) * h * 0.34;
-                    var rw = 60 + noiseHash(k * 3 + 9, ci % 53) * 150;
-                    g.fillStyle = 'rgba(255,255,255,' + (0.10 + 0.16 * colors.sunIntensity).toFixed(3) + ')';
+                    var ry = 16 + noiseHash(k * 7 + 5, ci % 89) * h * 0.38;
+                    var rw = 55 + noiseHash(k * 3 + 9, ci % 53) * 175;
+                    var rcA = 0.14 + 0.2 * colors.sunIntensity;
+                    g.fillStyle = 'rgba(255,255,255,' + rcA.toFixed(3) + ')';
                     for (var ox = -1; ox <= 1; ox++) {
                         g.beginPath();
-                        g.ellipse(rx + ox * w, ry, rw, rw * 0.30, 0, 0, Math.PI * 2);
+                        g.ellipse(rx + ox * w, ry, rw, rw * 0.28, 0, 0, Math.PI * 2);
+                        g.fill();
+                    }
+                    g.fillStyle = 'rgba(255,255,255,' + (rcA * 0.7).toFixed(3) + ')';
+                    for (var ox2 = -1; ox2 <= 1; ox2++) {
+                        g.beginPath();
+                        g.ellipse(rx + ox2 * w - rw * 0.2, ry - rw * 0.16, rw * 0.55, rw * 0.19, 0, 0, Math.PI * 2);
                         g.fill();
                     }
                 }
@@ -6364,7 +6562,7 @@
                 var skipWin = /glass_facade/.test(wallTex || '');
                 var WS = 512;
                 var c = document.createElement('canvas'); c.width = WS; c.height = WS;
-                var g = c.getContext('2d');
+                var g = c.getContext('2d', { willReadFrequently: true });
                 g.scale(WS / 128, WS / 128);
                 g.imageSmoothingQuality = 'high';
                 var base = '#9aa0a8';
@@ -6376,18 +6574,27 @@
                 var ph = getTexImg(wallTex);
                 if (ph) {
                     try {
-                        g.drawImage(ph, 0, 0, 128, 128);
-                        if (!skipNorm) {
-                            var id = g.getImageData(0, 0, WS, WS), d = id.data;
-                            var sum = 0;
-                            for (var pi = 0; pi < d.length; pi += 4) sum += d[pi] * 0.3 + d[pi + 1] * 0.59 + d[pi + 2] * 0.11;
-                            var avg = sum / (WS * WS) || 128, sc = 196 / avg;
-                            for (var pj = 0; pj < d.length; pj += 4) {
-                                d[pj] = Math.min(255, d[pj] * sc);
-                                d[pj + 1] = Math.min(255, d[pj + 1] * sc);
-                                d[pj + 2] = Math.min(255, d[pj + 2] * sc);
+                        if (!skipNorm && typeof g.filter === 'string') {
+                            /* 用缩略图估算亮度 + canvas filter 一次完成亮度归一化，省掉整幅逐像素扫描 */
+                            var sc = 196 / estimateLuminance(ph);
+                            if (sc < 0.3) sc = 0.3; else if (sc > 3.5) sc = 3.5;
+                            g.filter = 'brightness(' + sc.toFixed(3) + ')';
+                            g.drawImage(ph, 0, 0, 128, 128);
+                            g.filter = 'none';
+                        } else {
+                            g.drawImage(ph, 0, 0, 128, 128);
+                            if (!skipNorm) {
+                                var id = g.getImageData(0, 0, WS, WS), d = id.data;
+                                var sum = 0;
+                                for (var pi = 0; pi < d.length; pi += 4) sum += d[pi] * 0.3 + d[pi + 1] * 0.59 + d[pi + 2] * 0.11;
+                                var avg = sum / (WS * WS) || 128, sc2 = 196 / avg;
+                                for (var pj = 0; pj < d.length; pj += 4) {
+                                    d[pj] = Math.min(255, d[pj] * sc2);
+                                    d[pj + 1] = Math.min(255, d[pj + 1] * sc2);
+                                    d[pj + 2] = Math.min(255, d[pj + 2] * sc2);
+                                }
+                                g.putImageData(id, 0, 0);
                             }
-                            g.putImageData(id, 0, 0);
                         }
                     } catch (e) { g.fillStyle = base; g.fillRect(0, 0, 128, 128); }
                 } else {
@@ -6840,8 +7047,8 @@
                 } catch (e) {
                     body = new THREE.Mesh(carBoxGeo(), bodyMat);
                 }
-                var wr = Math.max(0.3, bw * 0.19);
-                var bodyBot = wr * 0.72;
+                var wr = Math.max(0.3, bw * 0.2);
+                var bodyBot = wr * 0.66;
                 var bodyH3 = bh * 0.66 + 0.16;
                 var bodyTop = bodyBot + bodyH3;
                 body.scale.set(bw, bodyH3, bl);
@@ -6891,6 +7098,15 @@
                             grp.add(deck);
                         }
                     }
+                    /* 肩线 + B 柱：把整块玻璃分出车窗，观感更接近真实车体 */
+                    var belt = new THREE.Mesh(carBoxGeo(), roofMat);
+                    belt.scale.set(cabW * 1.05, cabH * 0.19, cabL * 1.04);
+                    belt.position.set(0, bodyTop + cabH * 0.09, cabZ);
+                    grp.add(belt);
+                    var bPillar = new THREE.Mesh(carBoxGeo(), roofMat);
+                    bPillar.scale.set(cabW * 1.05, cabH * 0.74, Math.max(0.08, cabL * 0.045));
+                    bPillar.position.set(0, bodyTop + cabH * 0.52, cabZ - cabL * 0.04);
+                    grp.add(bPillar);
                 } else {
                     var innerMat = carMat('inner', function() {
                         return new THREE.MeshStandardMaterial({ color: 0x1a1c22, metalness: 0.1, roughness: 0.85 });
@@ -6933,27 +7149,32 @@
                 });
                 var spokeGeo = rimGeoFor(st.rimStyle);
                 var wx = bw * 0.5, wz = bl * 0.31;
+                var wheelMeshes = [];
                 for (var i = 0; i < 4; i++) {
                     var wpx = i < 2 ? wx : -wx, wpz = i % 2 ? wz : -wz;
                     var isRear = wpz < 0;
                     var tire = new THREE.Mesh(carCylGeo(), tireMat);
                     tire.rotation.z = Math.PI / 2;
-                    tire.scale.set(wr, wr * 0.74 * (isRear && st.rearWide ? 1.18 : 1), wr);
+                    tire.scale.set(wr, wr * 0.82 * (isRear && st.rearWide ? 1.18 : 1), wr);
                     tire.position.set(wpx, wr, wpz);
                     grp.add(tire);
+                    wheelMeshes.push(tire);
                     var rim = new THREE.Mesh(spokeGeo, rimMat);
                     rim.scale.set(wr * 1.3, wr * 1.3, wr * 1.3);
                     rim.position.set(wpx + (i < 2 ? 1 : -1) * wr * 0.06, wr, wpz);
                     grp.add(rim);
+                    wheelMeshes.push(rim);
                     var bdisc = new THREE.Mesh(carCylGeo(), discMat);
                     bdisc.rotation.z = Math.PI / 2;
                     bdisc.scale.set(wr * 0.1, wr * 0.62, wr * 0.62);
                     bdisc.position.set(wpx + (i < 2 ? 1 : -1) * -wr * 0.1, wr, wpz);
                     grp.add(bdisc);
+                    wheelMeshes.push(bdisc);
                     var cal = new THREE.Mesh(carBoxGeo(), calMat);
                     cal.scale.set(wr * 0.16, wr * 0.34, wr * 0.2);
                     cal.position.set(wpx + (i < 2 ? 1 : -1) * -wr * 0.12, wr + wr * 0.3, wpz - wr * 0.42);
                     grp.add(cal);
+                    wheelMeshes.push(cal);
                     var arch = new THREE.Mesh(carBoxGeo(), carMat('arch', function() {
                         return new THREE.MeshStandardMaterial({ color: 0x14161a, metalness: 0.2, roughness: 0.8 });
                     }));
@@ -7181,6 +7402,21 @@
                         grp.add(winglet);
                     }
                 }
+                /* 车身 / 车轮分离：车轮单独贴合地面，车身负责俯仰与侧倾 */
+                var bodyGrp = new THREE.Group();
+                var bodyKids = [];
+                for (var ci = grp.children.length - 1; ci >= 0; ci--) {
+                    var chd = grp.children[ci];
+                    if (wheelMeshes.indexOf(chd) < 0) bodyKids.push(chd);
+                }
+                for (var ck = 0; ck < bodyKids.length; ck++) {
+                    grp.remove(bodyKids[ck]);
+                    bodyGrp.add(bodyKids[ck]);
+                }
+                grp.add(bodyGrp);
+                grp.userData.body = bodyGrp;
+                grp.userData.wheels = wheelMeshes;
+                grp.userData.wheelY0 = wr;
                 grp.traverse(function(n) { if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; } });
                 return grp;
             }
@@ -7253,7 +7489,11 @@
                     if (e && e.ver === ver) return e;
                     var u32;
                     if (typeof im.getContext === 'function') {
-                        u32 = new Uint32Array(im.getContext('2d').getImageData(0, 0, w, h).data.buffer);
+                        /* 统一走 willReadFrequently 中转画布读像素，避免 GPU 回读造成的卡顿 */
+                        if (scratchCv.width !== w || scratchCv.height !== h) { scratchCv.width = w; scratchCv.height = h; }
+                        scratchCx.clearRect(0, 0, w, h);
+                        scratchCx.drawImage(im, 0, 0);
+                        u32 = new Uint32Array(scratchCx.getImageData(0, 0, w, h).data.buffer);
                     } else if (im.data && im.data.length === w * h * 4) {
                         u32 = new Uint32Array(im.data.buffer);
                     } else {
@@ -7265,9 +7505,8 @@
                     }
                     e = { u32: u32, w: w, h: h, ver: ver, mips: [{ u32: u32, w: w, h: h }] };
                     texCache.set(im, e);
-                    var pre = 0;
-                    while (pre < 3 && (e.mips[pre].w > 1 || e.mips[pre].h > 1)) { mipNext(e); pre++; }
-                    if (e.mips[e.mips.length - 1].w > 1 || e.mips[e.mips.length - 1].h > 1) mipQ.push(e);
+                    /* 一次性建完整 MIP 链：否则远处墙面会因为 LOD 被钳到 1/4 分辨率而糊成马赛克 */
+                    while (e.mips[e.mips.length - 1].w > 1 || e.mips[e.mips.length - 1].h > 1) mipNext(e);
                     return e;
                 }
 
@@ -8008,6 +8247,7 @@
 
             function initThree() {
                 if (!window.THREE) { showWebGLRequired('three.js 未加载'); return false; }
+                var _m3t = fhNow(), _m3n = function (n) { var t = fhNow(); if (window.__loadSteps) window.__loadSteps.push(['3D·' + n, Math.round(t - _m3t)]); _m3t = t; };
                 try {
                     threeScene = new THREE.Scene();
                     threeCamera = new THREE.PerspectiveCamera(t3Fov(), W / H, 1, 14000);
@@ -8035,6 +8275,7 @@
                     T3.fill.position.set(-140, 90, -110);
                     threeScene.add(T3.fill);
                     threeScene.add(T3.dir.target);
+                    _m3n('灯光');
 
                     T3.skyCv = document.createElement('canvas');
                     T3.skyCv.width = 1280; T3.skyCv.height = 640;
@@ -8139,6 +8380,7 @@
                     }
 
                     var boxGeo = new THREE.BoxGeometry(1, 1, 1);
+                    _m3n('地形植被');
                     var roofGeo = new THREE.BoxGeometry(1, 1, 1);
                     var roofDetGeo = new THREE.BoxGeometry(1, 1, 1);
                     var roofDetMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
@@ -8207,6 +8449,7 @@
                         threeScene.add(roof);
                         T3.blds.push(roof);
                     }
+                    _m3n('建筑');
                     if (roofDets.length) {
                         T3.roofDet = new THREE.InstancedMesh(roofDetGeo, roofDetMat, roofDets.length);
                         var _rdCol = new THREE.Color();
@@ -8293,8 +8536,10 @@
                         threeRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
                     }
                     try { applyQuality(); } catch (eQ) { if (window.console) console.warn('applyQuality:', eQ); }
+                    _m3n('渲染器');
                     try {
                         drawSkyCanvas(getDayColors());                    } catch (e2) { if (window.console) console.warn('PMREM env skipped:', e2); }
+                    _m3n('天空');
                     three3dReady = true;
                     return true;
                 } catch (e) {
@@ -8418,7 +8663,24 @@
                 return shade;
             }
             var roadNr = [0, 1, 0];
+            var ROAD_MAXSEG = 46 * ROAD_CELL;
             function flushRoadRect(fa, fb, za, zb, B1, B2, tcx, tcz) {
+                /* 过长的路面矩形切开，保证贴地、贴合起伏，不会出现断层 */
+                var xa0 = fa * ROAD_CELL - WORLD_SIZE, xb0 = (fb + 1) * ROAD_CELL - WORLD_SIZE;
+                if (xb0 - xa0 > ROAD_MAXSEG) {
+                    var fm = (fa + fb) >> 1;
+                    if (fm >= fa && fm < fb) {
+                        flushRoadRect(fa, fm, za, zb, B1, B2, tcx, tcz);
+                        flushRoadRect(fm + 1, fb, za, zb, B1, B2, tcx, tcz);
+                    }
+                    return;
+                }
+                if (zb - za > ROAD_MAXSEG) {
+                    var zm = (za + zb) * 0.5;
+                    flushRoadRect(fa, fb, za, zm, B1, B2, tcx, tcz);
+                    flushRoadRect(fa, fb, zm, zb, B1, B2, tcx, tcz);
+                    return;
+                }
                 var xa = fa * ROAD_CELL - WORLD_SIZE, xb = (fb + 1) * ROAD_CELL - WORLD_SIZE;
                 var lenX = xb - xa, lenZ = zb - za;
                 var B = (lenX < lenZ ? lenX : lenZ) > 26.5 ? B2 : B1;
@@ -8628,7 +8890,8 @@
                 treeBX = bx; treeBZ = bz;
                 var counts = [0, 0, 0], trunkN = 0;
                 ensureLeafBase();
-                var dummy = _dummy;
+                var dummy = _treeDummy || (_treeDummy = new THREE.Object3D());
+                dummy.rotation.order = 'YXZ';
                 var maxD = 980 * 980;
                 for (var i = 0; i < trees.length; i++) {
                     var t = trees[i];
@@ -8641,6 +8904,39 @@
                     var typ = t.type || 'oak';
                     var lt = (typ === 'pine' || typ === 'spruce' || typ === 'birch') ? 0 : (typ === 'palm' ? 2 : 1);
                     if (trunkN >= LEAF_MAX || counts[lt] >= LEAF_MAX) continue;
+                    var crownH = hgt * 0.72;
+                    if (t.broken) {
+                        /* 被撞断的树：沿撞倒方向倒在地上 */
+                        var ft = t.fallT === undefined ? 1 : (t.fallT < 0 ? 0 : (t.fallT > 1 ? 1 : t.fallT));
+                        var lean = ft * 1.42;
+                        var yawD = t.fallDir || 0;
+                        var axX = Math.sin(lean) * Math.sin(yawD);
+                        var axY = Math.cos(lean);
+                        var axZ = Math.sin(lean) * Math.cos(yawD);
+                        dummy.position.set(wx + axX * trunkH * 0.5, ty + axY * trunkH * 0.5 + 0.1, wz + axZ * trunkH * 0.5);
+                        dummy.rotation.set(lean, yawD, 0);
+                        dummy.scale.set(tw * 0.5, trunkH, tw * 0.5);
+                        dummy.updateMatrix();
+                        T3.trunk.setMatrixAt(trunkN, dummy.matrix);
+                        T3.trunk.setColorAt(trunkN, _col.setHex(0x6a5238));
+                        trunkN++;
+                        var cs = 1 - ft * 0.6;
+                        var cxp = wx + axX * trunkH * 0.95, cyp = ty + axY * trunkH * 0.95 + 0.3, czp = wz + axZ * trunkH * 0.95;
+                        dummy.position.set(cxp, cyp, czp);
+                        dummy.rotation.set(lean * 0.7, (t.seed || 0) * 1.7, 0);
+                        if (lt === 0) dummy.scale.set(tw * 1.5 * cs, crownH * cs, tw * 1.5 * cs);
+                        else if (lt === 2) dummy.scale.set(tw * 2.1 * cs, crownH * 0.5 * cs, tw * 2.1 * cs);
+                        else dummy.scale.set(tw * 1.9 * cs, crownH * 0.9 * cs, tw * 1.9 * cs);
+                        dummy.updateMatrix();
+                        T3.leaf[lt].setMatrixAt(counts[lt], dummy.matrix);
+                        T3.leaf[lt].setColorAt(counts[lt], _col.set(t.color || '#3f6a34'));
+                        var lbB = leafBase[lt], liB = counts[lt];
+                        lbB.px[liB] = cxp; lbB.py[liB] = cyp; lbB.pz[liB] = czp;
+                        lbB.sx[liB] = dummy.scale.x; lbB.sy[liB] = dummy.scale.y; lbB.sz[liB] = dummy.scale.z;
+                        lbB.ry[liB] = (t.seed || 0) * 1.7; lbB.ph[liB] = (t.seed || 0) * 7.3;
+                        counts[lt]++;
+                        continue;
+                    }
                     dummy.position.set(wx, ty, wz);
                     dummy.rotation.set(0, t.seed || 0, 0);
                     dummy.scale.set(tw * 0.5, trunkH, tw * 0.5);
@@ -8648,7 +8944,6 @@
                     T3.trunk.setMatrixAt(trunkN, dummy.matrix);
                     T3.trunk.setColorAt(trunkN, _col.setHex(0x6a5238));
                     trunkN++;
-                    var crownH = hgt * 0.72;
                     dummy.position.set(wx, ty + trunkH * 0.9, wz);
                     dummy.rotation.set(0, (t.seed || 0) * 1.7, 0);
                     if (lt === 0) dummy.scale.set(tw * 1.5, crownH, tw * 1.5);
@@ -8724,6 +9019,16 @@
             }
 
             function updateThree(dt, colors) {
+                updateRankPillars();
+                if (treesFalling.length) {
+                    var _fd = (dt > 0 ? dt : 0.016) * 2.4;
+                    for (var fi = treesFalling.length - 1; fi >= 0; fi--) {
+                        var _ft = treesFalling[fi];
+                        _ft.fallT = (_ft.fallT || 0) + _fd;
+                        if (_ft.fallT >= 1) { _ft.fallT = 1; treesFalling.splice(fi, 1); }
+                    }
+                    treeBX = -999999;
+                }
                 threeCamera.position.set(camX, camY, camZ);
                 if (T3.player) {
                     if (camView === 0) {
@@ -8780,7 +9085,7 @@
                         T3.player.userData.pKey = pKey;
                         threeScene.add(T3.player);
                     }
-                    T3.player.position.set(player.x, player.y + 0.05, player.z);
+                    T3.player.position.set(player.x, player.y, player.z);
                     if (T3.pshadow) {
                         var _shOn = SET.shadow !== 0 && player.alive;
                         T3.pshadow.visible = !!_shOn;
@@ -8793,7 +9098,16 @@
                             if (_shM._s !== _shS) { _shM._s = _shS; T3.pshadow.scale.set(_shS, 1, _shS); }
                         }
                     }
-                    T3.player.rotation.set(player.pitchAngle || 0, player.angle, -(player.rollAngle || 0));
+                    T3.player.rotation.set(0, player.angle, 0);
+                    var _pud = T3.player.userData;
+                    if (_pud.body) {
+                        _pud.body.rotation.set(-(player.pitchAngle || 0), 0, player.rollAngle || 0);
+                    }
+                    if (_pud.wheels && player.wheelOff) {
+                        for (var wci = 0; wci < 4 && wci < _pud.wheels.length; wci++) {
+                            _pud.wheels[wci].position.y = _pud.wheelY0 + player.wheelOff[wci];
+                        }
+                    }
                     T3.player.visible = player.alive && camView !== 2;
                 }
 
@@ -8928,13 +9242,20 @@
             }
 
             var fhLoadEl = document.getElementById('fh-load');
+            var FH_T0 = (window.performance && performance.now) ? performance.now() : Date.now();
+            var fhStepLog = [];
+            window.__loadSteps = fhStepLog;
+            function fhNow() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
             if (fhLoadEl) fhLoadEl.textContent = '解压地形数据…';
             W15_READY.then(function() {
+            fhStepLog.push(['解压地形数据', Math.round(fhNow() - FH_T0)]);
+            var _worldT0 = fhNow();
             generateWorldChunked(
                 function(progress) {
                     if (fhLoadEl) fhLoadEl.textContent = '正在生成开放世界… ' + Math.round(progress * 100) + '%';
                 },
                 function() {
+                    fhStepLog.push(['生成开放世界', Math.round(fhNow() - _worldT0)]);
                     try {
                         document.getElementById('home-screen').classList.remove('hidden');
                         refreshHomeStats();
@@ -8969,12 +9290,16 @@
                     var si = 0;
                     function nextStep() {
                         if (si >= steps.length) {
+                            window.__loadMs = Math.round(fhNow() - FH_T0);
+                            if (window.console) console.log('[load] 总耗时 ' + window.__loadMs + ' ms', JSON.stringify(fhStepLog));
                             if (fhLoadEl) fhLoadEl.classList.add('done');
                             return;
                         }
                         var st = steps[si++];
                         if (fhLoadEl && st[0]) fhLoadEl.textContent = st[0] + '…';
+                        var _st0 = fhNow();
                         try { st[1](); } catch (e) { console.error('启动步骤失败:', st[0], e); }
+                        fhStepLog.push([st[0] || '完成', Math.round(fhNow() - _st0)]);
                         setTimeout(nextStep, 12);
                     }
                     setTimeout(nextStep, 12);

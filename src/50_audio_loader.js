@@ -1,7 +1,24 @@
 
-                for (var _b15 in BGM_B64_2) BGM_B64[_b15.slice(4)] = BGM_B64_2[_b15];
-                for (var _s15 in SFX_B64_2) SFX_B64[_s15.slice(4)] = SFX_B64_2[_s15];
-;
+                /* 音频 base64 以纯文本块随页面下发，首次播放时才取用，避免启动时的字符串解析开销 */
+                var BGM_B64 = window.BGM_B64 = window.BGM_B64 || {};
+                var SFX_B64 = window.SFX_B64 = window.SFX_B64 || {};
+                var _fhAudioReady = false;
+                function ensureAudioB64() {
+                    if (_fhAudioReady) return;
+                    _fhAudioReady = true;
+                    try {
+                        var list = window.__FH_AUDIO || [];
+                        for (var i = 0; i < list.length; i++) {
+                            var el = document.getElementById(list[i][2]);
+                            if (!el) continue;
+                            var url = el.textContent, g = list[i][0], k = list[i][1];
+                            if (g === 'bgm') BGM_B64[k] = url;
+                            else if (g === 'bgm2') BGM_B64[k.slice(4)] = url;
+                            else if (g === 'sfx') SFX_B64[k] = url;
+                            else SFX_B64[k.slice(4)] = url;
+                        }
+                    } catch (e) {}
+                }
             var bgmKey = null, bgmWant = null, bgmSrc = null, bgmG = null;
             var bgmCache = {}, sfxCache = {}, sfxPending = {}, audioHadAlive = null;
             function stopBgmSrc() {
@@ -25,6 +42,7 @@
                     bgmSrc.start();
                 };
                 if (bgmCache[key]) { begin(bgmCache[key]); return; }
+                ensureAudioB64();
                 var url = BGM_B64[key];
                 if (!url) { bgmKey = null; return; }
                 fetch(url).then(function (r) { return r.arrayBuffer(); })
@@ -34,6 +52,7 @@
             }
             function playSfx(key, vol) {
                 if (!soundOn || !audioInit || !actx || !masterG) return;
+                ensureAudioB64();
                 var url = SFX_B64[key];
                 if (!url) return;
                 try {
