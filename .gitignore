@@ -1,6 +1,5 @@
 *.tmp
 淘汰之王.html.tmp
-web/
 .DS_Store
 __pycache__/
 *.pyc

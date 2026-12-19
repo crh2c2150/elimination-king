@@ -1,21 +1,41 @@
 # 极限竞速 地平线六 · 淘汰之王
 
-单文件、零依赖、开箱即跑的 Forza 风格开放世界赛车游戏。
-整个游戏只有一份 HTML —— 但渲染器、物理、音频、地形数据、联机全部内置其中。
+Forza 风格的开放世界赛车游戏，**分包版多文件交付**（首屏只需下载几 MB，音频按需加载）。
 
 ## 快速开始
 
-**方式一：直接玩（无需构建）**
+**方式一：直接玩（分包版，推荐）**
 
-仓库根目录的 `淘汰之王.html` 就是成品，下载后双击用 Chrome / Edge 打开即可。
+打开 `web/index.html` 即可。页面会立刻显示主页，并在下方显示真实的下载进度
+（`正在加载游戏资源… 6.4 / 16.8 MB（38%）`），不再长时间卡在「正在生成开放世界」。
 
-**方式二：从源码构建**
-
-```bash
-python3 build.py
+```
+web/
+├── index.html        页面外壳 + 分包脚本 + 下载进度
+├── js/peerjs.js      WebRTC 对等连接
+├── js/three.js       three.js 渲染引擎
+├── js/game.js        全部游戏逻辑
+├── data/terrain.js   地形高度 / 地表 / 河流 / 道路（gzip）
+├── data/textures.js  车辆与地表贴图
+├── audio.js          音频索引（几 KB）
+└── audio/*.mp3       真实音频，进入游戏后按需下载
 ```
 
-脚本会把 `src/` 与 `assets/` 合并成 `淘汰之王.html`，并用 MD5 校验合并结果与官方成品完全一致（逐字节相同）。
+仓库根目录的 `index.html` 会自动跳转到 `web/index.html`。
+
+**方式二：单文件版（离线双击即玩）**
+
+`淘汰之王.html`（约 41 MB，全部内联），双击用 Chrome / Edge 打开。
+
+**方式三：从源码构建**
+
+```bash
+python3 build.py            # 同时产出 淘汰之王.html 与 web/
+python3 build.py --update   # 改过 src/ 或 assets/ 后重建并更新 MD5
+python3 build.py --no-web   # 只产出单文件版
+```
+
+脚本会用 MD5 校验合并结果与官方成品逐字节一致。
 
 ## 游戏模式
 

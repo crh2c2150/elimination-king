@@ -8,7 +8,7 @@ import os
 import re
 import sys
 
-EXPECT_MD5 = "95271ca3583f3557f0d4b471f96dab0f"
+EXPECT_MD5 = "a5b8d99096f53d4daf7e0251fbf3dbdb"
 OUT = "淘汰之王.html"
 
 # 音频分片不进主脚本：改以 <script type="text/plain"> 原文存放，
@@ -130,37 +130,141 @@ def make_audio_js():
     return "".join(out)
 
 
+def _strip_script_tag(data, strip_first, strip_last):
+    """把自带 <script> 包裹的分片剥成可独立引用的 JS 文件。"""
+    if strip_first:
+        i = data.find(b"<script")
+        if i >= 0:
+            j = data.find(b">", i)
+            if j >= 0:
+                data = data[j + 1:]
+    if strip_last:
+        k = data.rfind(b"</script>")
+        if k >= 0:
+            data = data[:k]
+    return data
+
+
+# 分包（web/）构建：页面拆成多个文件，首屏只等 HTML + 少量脚本，
+# 音频、贴图、地形各自独立，浏览器并行下载并可显示真实进度。
+TERRAIN_SEGMENTS = ["assets/w15_height.b64", "assets/w15_type.b64", "assets/w15_road.b64",
+                    "assets/w15_mask.b64", "assets/w15_biome.b64", "assets/w17_height.b64"]
+TEXTURE_SEGMENTS = ["assets/textures.b64", "assets/textures_car.b64", "assets/textures_model.b64",
+                    "assets/textures_extra.b64", "assets/textures_extra2.b64", "assets/textures_extra3.b64"]
+GAME_SEGMENTS = ["src/30_game_head.js", "src/40_texture_util.js", "src/50_audio_loader.js",
+                 "src/55_roads.js", "src/60_game_tail.js"]
+
+WEB_SCRIPTS = [
+    # (输出路径, 分片, 剥离开头 <script>, 剥离结尾 </script>, 进度条文案)
+    ("js/peerjs.js", ["src/10_peerjs.js"], True, True, "对战模块"),
+    ("js/three.js", ["src/20_three.min.js"], True, True, "3D 引擎"),
+    ("data/terrain.js", TERRAIN_SEGMENTS, False, False, "地形数据"),
+    ("js/game.js", GAME_SEGMENTS, True, True, "游戏逻辑"),
+    ("data/textures.js", TEXTURE_SEGMENTS, False, False, "贴图素材"),
+]
+
+# EXTRA3 合并原本写在 40_texture_util.js 顶部；分包构建里贴图文件最后才到，
+# 因此把同一条合并语句也放进贴图包末尾（重复执行是幂等的）。
+TEX_MERGE_EXTRA3 = b"for (var _te3 in TEX_B64_EXTRA3) TEX_B64[_te3] = TEX_B64_EXTRA3[_te3];\n"
+
+PROGRESS_JS = """<script>
+(function () {
+    var TOTAL = __FH_TOTAL__, LABEL = __FH_LABEL__;
+    var el = document.getElementById('fh-load');
+    if (!el || !TOTAL) return;
+    var timer = setInterval(function () {
+        try {
+            if (el.classList.contains('done')) { clearInterval(timer); return; }
+            if (el.textContent.indexOf('\u6b63\u5728\u52a0\u8f7d') !== 0) { clearInterval(timer); return; }
+            var sum = 0, ents = performance.getEntriesByType('resource');
+            for (var i = 0; i < ents.length; i++) {
+                var e = ents[i];
+                if (e.initiatorType === 'script') sum += e.encodedBodySize || 0;
+            }
+            var nav = performance.getEntriesByType('navigation');
+            if (nav[0]) sum += nav[0].encodedBodySize || 0;
+            var pct = Math.min(100, Math.round(sum * 100 / TOTAL));
+            el.textContent = '\u6b63\u5728\u52a0\u8f7d\u6e38\u620f\u8d44\u6e90\u2026 ' +
+                (sum / 1048576).toFixed(1) + ' / ' + (TOTAL / 1048576).toFixed(1) + ' MB \uff08' + pct + '%\uff09';
+        } catch (e) { clearInterval(timer); }
+    }, 200);
+})();
+</script>
+"""
+
+
 def build_web():
     web = "web"
-    os.makedirs(web, exist_ok=True)
-    tmp = os.path.join(web, "index.html.tmp")
-    h = hashlib.md5()
-    total = 0
-    with open(tmp, "wb") as out:
-        for p in SEGMENTS:
-            if p in AUDIO_SEGMENTS:
-                if p != AUDIO_SEGMENTS[0]:
-                    continue
-                data = AUDIO_STUB.encode("utf-8")
-            else:
-                with open(p, "rb") as f:
-                    data = f.read()
-            out.write(data)
-            h.update(data)
-            total += len(data)
-    os.replace(tmp, os.path.join(web, "index.html"))
+    for d in (web, os.path.join(web, "js"), os.path.join(web, "data"), os.path.join(web, "audio")):
+        os.makedirs(d, exist_ok=True)
+    for root, _dirs, files in os.walk(web):
+        for n in files:
+            if n != ".gitkeep":
+                os.remove(os.path.join(root, n))
+
+    sizes = {}
+    labels = []
+    for out_rel, segs, sfirst, slast, label in WEB_SCRIPTS:
+        buf = []
+        for idx, p in enumerate(segs):
+            with open(p, "rb") as f:
+                data = f.read()
+            if sfirst and idx == 0:
+                data = _strip_script_tag(data, True, False)
+            if slast and idx == len(segs) - 1:
+                data = _strip_script_tag(data, False, True)
+            buf.append(data)
+            if not data.endswith(b"\n"):
+                buf.append(b"\n")
+        if out_rel == "data/textures.js":
+            buf.append(TEX_MERGE_EXTRA3)
+        blob = b"".join(buf)
+        out_path = os.path.join(web, out_rel.replace("/", os.sep))
+        with open(out_path, "wb") as f:
+            f.write(blob)
+        sizes[out_rel] = len(blob)
+        labels.append(label)
+
     audio = make_audio_js().encode("utf-8")
     with open(os.path.join(web, "audio.js"), "wb") as f:
         f.write(audio)
-    print("web 版：index.html %.2f MB + audio.js %.2f MB = %.2f MB，MD5(index) = %s"
-          % (total / 1e6, len(audio) / 1e6, (total + len(audio)) / 1e6, h.hexdigest()))
+    sizes["audio.js"] = len(audio)
+    labels.append("音频索引")
+
+    with open(os.path.join("src", "00_head.html"), "rb") as f:
+        head = f.read()
+
+    tags = []
+    # 贴图是独立分包、最后才执行：先立一个 Promise，游戏启动步骤据此等待贴图就绪
+    tags.append('<script>window.__TEX_READY=new Promise(function(r){window.__TEX_OK=r;});</script>')
+    for i, (out_rel, _s, _a, _b, label) in enumerate(WEB_SCRIPTS):
+        if out_rel == "data/textures.js":
+            tags.append('<script defer src="%s" data-fh="%s" onload="window.__TEX_OK&&window.__TEX_OK()" '
+                        'onerror="window.__TEX_OK&&window.__TEX_OK()"></script>' % (out_rel, label))
+        else:
+            tags.append('<script defer src="%s" data-fh="%s"></script>' % (out_rel, label))
+    tags.append('<script defer src="audio.js" data-fh="%s"></script>' % labels[-1])
+
+    total = len(head) + sum(sizes.values())
+    prog = PROGRESS_JS.replace("__FH_LABEL__", json.dumps(labels, ensure_ascii=False)) \
+                      .replace("__FH_TOTAL__", str(total))
+    index = head + ("\n".join(tags) + "\n").encode("utf-8") + prog.encode("utf-8") + b"</body>\n</html>\n"
+    with open(os.path.join(web, "index.html"), "wb") as f:
+        f.write(index)
+
+    print("分包版 web/：index.html %.2f MB，脚本/数据 %s，合计 %.2f MB（音频 %d 个 mp3 按需加载）"
+          % (len(index) / 1e6,
+             " + ".join("%s %.2f" % (k, v / 1e6) for k, v in sizes.items()),
+             (len(index) + sum(sizes.values())) / 1e6,
+             len([n for n in os.listdir(os.path.join(web, "audio"))])))
+
 
 
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     os.chdir(here)
     do_update = "--update" in sys.argv
-    do_web = "--web" in sys.argv
+    do_web = "--no-web" not in sys.argv
 
     missing = [p for p in SEGMENTS if not os.path.isfile(p)]
     if missing:

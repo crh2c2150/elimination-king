@@ -236,10 +236,10 @@
         }
         .fh-news-roll {
             position: absolute; top: 0; left: 0; height: 100%;
-            display: flex; gap: 44px; white-space: nowrap; align-items: center;
+            display: flex; gap: 0; white-space: nowrap; align-items: center;
             animation: fhNewsRoll 30s linear infinite; will-change: transform;
         }
-        .fh-news-roll span { font-size: 0.55rem; color: rgba(255,235,205,0.88); letter-spacing: 1.5px; }
+        .fh-news-roll span { font-size: 0.55rem; color: rgba(255,235,205,0.88); letter-spacing: 1.5px; padding-right: 44px; }
         @keyframes fhNewsRoll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
         .fh-garage-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
         .fh-garage-row1 { display: flex; align-items: center; gap: 8px; }
@@ -1239,6 +1239,32 @@
         #more-menu.open { display: block; }
         #menu-more .btn-content { color: #ffd257; font-weight: 800; }
         #menu-more.open .icon { transform: rotate(45deg); transition: transform .2s; }
+
+        /* ===== 主页：默认不可下划（禁用页面滚动与下拉回弹，方便下拉刷新） ===== */
+        #home-screen {
+            overflow-x: hidden; overflow-y: hidden;
+            overscroll-behavior: none; touch-action: none;
+            -webkit-overflow-scrolling: auto;
+        }
+        /* 展开「更多游玩方式」时才临时允许内部滚动，避免内容被裁掉 */
+        #home-screen.scrollable { overflow-y: auto; overscroll-behavior: contain; }
+
+        /* ===== 主页：中矮屏紧凑排版（放在样式末尾，确保覆盖前面的同名规则） ===== */
+        @media (max-height: 900px) {
+            #home-screen { padding-top: 26px; padding-bottom: 8px; }
+            #home-screen .fh-badge { margin-bottom: 4px; padding: 4px 16px; }
+            #home-screen .logo { font-size: clamp(1.8rem, 5.5vw, 2.4rem); margin-bottom: 0; }
+            #home-screen .subtitle { margin-bottom: 4px; letter-spacing: 10px; }
+            #home-screen .fh-season { margin-bottom: 6px; }
+            #home-screen .fh-season-bar { margin: -3px 0 6px; }
+            #home-screen .fh-load { margin: -1px 0 6px; }
+            #home-screen .fh-garage { margin-bottom: 6px; padding: 6px 12px; }
+            #home-screen .menu { gap: 4px; }
+            #home-screen .menu-btn { padding: 7px 14px; font-size: 0.82rem; }
+            #home-screen .fh-stats { margin-top: 6px; gap: 18px; }
+            #home-screen .fh-news { margin-top: 6px; }
+            #home-screen .fh-footer { margin-top: 8px; }
+        }
     </style>
 </head>
 <body>
@@ -1258,10 +1284,22 @@
         <div class="fh-badge">HORIZON FESTIVAL · 淘汰之王赛事</div>
         <div class="logo">淘汰之王</div>
         <div class="subtitle">E L I M I N A T O R</div>
-        <div class="fh-season">当前季节：<b id="fh-season-name">夏季 · 炎热嘉年华</b> ｜ 地点：开放世界大岛</div>
+        <div class="fh-season">当前季节：<b id="fh-season-name">加载中…</b> ｜ 地点：开放世界大岛</div>
+        <script>
+            /* 资源尚未加载完成时也要显示正确季节（与游戏内 seasonInfo() 同一套规则） */
+            (function () {
+                var m = new Date().getMonth(), n;
+                if (m === 11 || m < 2) n = '冬季 · 冰雪庆典';
+                else if (m < 5) n = '春季 · 花海拉力';
+                else if (m < 8) n = '夏季 · 炎热嘉年华';
+                else n = '秋季 · 枫叶巡回';
+                var e = document.getElementById('fh-season-name');
+                if (e) e.textContent = n;
+            })();
+        </script>
         <div class="fh-season-bar"><div class="fh-season-fill" id="fh-season-fill"></div></div>
         <div id="fh-best-rec" style="position:relative; z-index:2; margin:2px 0 6px; color:#ffe9b0; font-weight:700; font-size:clamp(0.5rem,1.7vw,0.66rem); letter-spacing:2px; text-shadow:0 2px 8px rgba(0,0,0,0.6); display:none;"></div>
-        <div class="fh-load" id="fh-load">正在生成开放世界…</div>
+        <div class="fh-load" id="fh-load">正在加载游戏资源…</div>
         <div class="fh-garage" id="fh-garage">
             <div class="fh-garage-car" id="fh-garage-car"></div>
             <div class="fh-garage-info">
@@ -1368,14 +1406,8 @@
         <div class="fh-news">
             <span class="fh-news-tag">HORIZON</span>
             <div class="fh-news-viewport"><div class="fh-news-roll">
-                <span class="js-season">☀ 夏季 · 炎热嘉年华进行中</span>
-                <span>🚗 新赛车包上线：红牛 RB17 闪亮登场</span>
                 <span class="js-weekend">💰 周末双倍点数活动开启</span>
-                <span>🏁 淘汰之王排位赛季倒计时</span>
-                <span class="js-season">☀ 夏季 · 炎热嘉年华进行中</span>
-                <span>🚗 新赛车包上线：红牛 RB17 闪亮登场</span>
                 <span class="js-weekend">💰 周末双倍点数活动开启</span>
-                <span>🏁 淘汰之王排位赛季倒计时</span>
             </div></div>
         </div>
         <div class="fh-footer">W/↑ 加速 · S/↓ 刹车 / 停稳后倒车 · A/D 转向 · Space 手刹漂移 · R 重置</div>

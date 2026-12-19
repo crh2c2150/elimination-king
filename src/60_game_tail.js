@@ -321,15 +321,125 @@
                 }
                 colorGrid = out2;
             }
-            function getTerrainColor(x, z) {
-                if (!colorGrid) return parseRGB(TERRAIN[getTerrainType(x, z)].color);
-                var fx = Math.floor((x / (WORLD_SIZE * 2) + 0.5) * GRID_RES);
-                var fz = Math.floor((z / (WORLD_SIZE * 2) + 0.5) * GRID_RES);
-                if (fx < 0) fx = 0; if (fx >= GRID_RES) fx = GRID_RES - 1;
-                if (fz < 0) fz = 0; if (fz >= GRID_RES) fz = GRID_RES - 1;
-                var o = (fz * GRID_RES + fx) * 3;
-                return [colorGrid[o], colorGrid[o + 1], colorGrid[o + 2]];
+            /* 地表基色缓存：避免每次取色都去 parseRGB 字符串 */
+            var _tcRGBCache = null;
+            function tcRGB(type) {
+                if (!_tcRGBCache) _tcRGBCache = {};
+                var v = _tcRGBCache[type];
+                if (!v) v = _tcRGBCache[type] = parseRGB((TERRAIN[type] || TERRAIN.grass).color);
+                return v;
             }
+
+            /* 盛行风向（世界坐标单位向量）：用来区分迎风坡与背风坡 */
+            var WIND_X = 0.80, WIND_Z = 0.60;
+            /* 山顶参考高度：整图采样一次，用于确定雪线 */
+            var _hRef = 0, _hRefDone = false;
+            function heightRef() {
+                if (_hRefDone) return _hRef;
+                if (typeof W15h === 'undefined' || !W15h) return 1e9;  /* 地形数据未就绪：先不采样 */
+                var mx = 0;
+                for (var a = 0; a < 40; a++) {
+                    for (var b = 0; b < 40; b++) {
+                        var hh = getTerrainHeight((a / 39 - 0.5) * WORLD_SIZE * 2, (b / 39 - 0.5) * WORLD_SIZE * 2);
+                        if (hh > mx) mx = hh;
+                    }
+                }
+                _hRef = mx > 1 ? mx : 1;
+                _hRefDone = true;
+                return _hRef;
+            }
+
+            function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+            function smooth01(v) { v = clamp01(v); return v * v * (3 - 2 * v); }
+
+            /*
+             * 地表取色：在「群系基色」之上叠加四层，让山体与群系有层次、有质感
+             *   1) 坡度   —— 陡坡剥蚀出岩屑与碎石（灰褐、颗粒感）
+             *   2) 海拔   —— 雪线以上逐渐被积雪覆盖，雪线附近先露岩石
+             *   3) 坡向   —— 迎风坡干燥偏暖、背风坡湿润偏绿（迎风 / 背风）
+             *   4) 水深   —— 河流由岸边浅滩到河心深水的青绿→深蓝过渡
+             * 另叠加大尺度色斑与细颗粒噪声，地表不再是单色块。
+             */
+            function getTerrainColor(x, z) {
+                var type = getTerrainType(x, z);
+                var base = tcRGB(type);
+                var r = base[0], g = base[1], b = base[2];
+                var isWater = (type === 'water');
+                var h = getTerrainHeight(x, z);
+
+                var dd = 5;
+                var hx = getTerrainHeight(x + dd, z) - getTerrainHeight(x - dd, z);
+                var hz = getTerrainHeight(x, z + dd) - getTerrainHeight(x, z - dd);
+                var sl = Math.sqrt(hx * hx + hz * hz);
+                var slope = sl / (2 * dd);
+
+                if (isWater) {
+                    /* 水深：取四周陆地最高点作为岸高，浅滩偏青、河心偏深蓝 */
+                    var landMax = -1e9;
+                    for (var wi = 0; wi < 8; wi++) {
+                        var ax = x + ((wi === 0 || wi === 1 || wi === 7) ? 9 : (wi === 3 || wi === 4 || wi === 5) ? -9 : 0);
+                        var az = z + ((wi >= 1 && wi <= 3) ? 9 : (wi >= 5 && wi <= 7) ? -9 : 0);
+                        if (getTerrainType(ax, az) !== 'water') {
+                            var lh = getTerrainHeight(ax, az);
+                            if (lh > landMax) landMax = lh;
+                        }
+                    }
+                    var depth = landMax > -1e8 ? (landMax - h) : 6;
+                    if (depth < 0) depth = 0;
+                    var df = smooth01(depth / 11);
+                    r = 96 + (14 - 96) * df;
+                    g = 196 + (58 - 196) * df;
+                    b = 204 + (124 - 204) * df;
+                    /* 水面细波纹 */
+                    var wn = (fbm(x * 0.06 + 21.3, z * 0.06 - 9.4, 2) - 0.5) * 26;
+                    r += wn * 0.5; g += wn; b += wn * 1.2;
+                } else {
+                    /* 1) 陡坡 → 岩屑 */
+                    var rockK = smooth01((slope - 0.38) / 0.55);
+                    if (rockK > 0) {
+                        var rk = fbm(x * 0.055 + 13.1, z * 0.055 - 4.3, 2);
+                        var rrr = 92 + rk * 54, rgg = 84 + rk * 48, rbb = 74 + rk * 44;
+                        r += (rrr - r) * rockK; g += (rgg - g) * rockK; b += (rbb - b) * rockK;
+                    }
+
+                    /* 2) 海拔 → 雪线 */
+                    var href = heightRef();
+                    var snowK = smooth01((h / href - 0.68) / 0.24);
+                    if (snowK > 0) {
+                        var sn = fbm(x * 0.07 - 3.7, z * 0.07 + 8.2, 2);
+                        var sc = 198 + sn * 52;
+                        r += (sc - r) * snowK; g += (sc + 4 - g) * snowK; b += (sc + 12 - b) * snowK;
+                    }
+
+                    /* 3) 迎风坡 / 背风坡 */
+                    if (sl > 0.6) {
+                        var wFace = (-hx * WIND_X - hz * WIND_Z) / (sl * 0.995);
+                        if (wFace > 0) {
+                            var kw = wFace * wFace;
+                            r = r * (1 + 0.30 * kw) + 30 * kw;
+                            g = g * (1 + 0.10 * kw) + 6 * kw;
+                            b = b * (1 - 0.22 * kw);
+                        } else {
+                            var kl = wFace * wFace;
+                            r = r * (1 - 0.20 * kl);
+                            g = g * (1 + 0.17 * kl);
+                            b = b * (1 + 0.07 * kl);
+                        }
+                    }
+                }
+
+                /* 4) 大尺度色斑 + 细颗粒：让地表有真实颗粒与色差 */
+                var n1 = fbm(x * 0.011 + 7.7, z * 0.011 + 3.3, 3) - 0.5;
+                var n2 = noiseHash((x * 0.06) | 0, (z * 0.06) | 0) - 0.5;
+                r += n1 * 50 + n2 * 22;
+                g += n1 * 46 + n2 * 21;
+                b += n1 * 38 + n2 * 17;
+
+                return [r < 0 ? 0 : (r > 255 ? 255 : r),
+                        g < 0 ? 0 : (g > 255 ? 255 : g),
+                        b < 0 ? 0 : (b > 255 ? 255 : b)];
+            }
+
 
             function isOnMountain(x, z) {
                 for (var i = 0; i < mountains.length; i++) {
@@ -679,6 +789,19 @@
                 { lv: 14, name: '迈凯伦 Speedtail', spd: 306, acc: 0.97, str: 0.021, color: '#ff7711', bodyW: 2.1, bodyL: 5.1, bodyH: 0.68, roofStyle: 'round', tailStyle: 'led', spoiler: false, exhausts: 2, type: 'hyper', mass: 1430, drive: 'RWD' }
             ];
             CAR_PACKS.sort(function(a, b) { return a.lv - b.lv; });
+            /* 车漆统一校色：把过于鲜艳的“玩具色”收敛到真实车漆的饱和度/明度区间 */
+            for (var _pcI = 0; _pcI < CAR_PACKS.length; _pcI++) {
+                var _pcC = CAR_PACKS[_pcI];
+                if (!_pcC.color) continue;
+                try {
+                    var _pcCol = new THREE.Color(_pcC.color), _pcHsl = { h: 0, s: 0, l: 0 };
+                    _pcCol.getHSL(_pcHsl);
+                    if (_pcHsl.s > 0.58) _pcHsl.s = 0.58;
+                    if (_pcHsl.l > 0.56) _pcHsl.l = 0.56;
+                    if (_pcHsl.l < 0.24) _pcHsl.l = 0.24;
+                    _pcC.color = '#' + _pcCol.setHSL(_pcHsl.h, _pcHsl.s, _pcHsl.l).getHexString();
+                } catch (ePc) { }
+            }
 
             function getCarByLevel(level, variant) {
                 var matches = CAR_PACKS.filter(function(c) { return c.lv === level; });
@@ -1885,6 +2008,9 @@
                     var m = document.getElementById('more-menu');
                     var open = m.classList.toggle('open');
                     moreBtn.classList.toggle('open', open);
+                    /* 主页默认不可下划；只有展开「更多玩法」内容变高时才临时允许内部滚动 */
+                    var hs = document.getElementById('home-screen');
+                    if (hs) hs.classList.toggle('scrollable', open);
                     playSfx('ui', 0.5);
                 });
             })();
@@ -6758,13 +6884,15 @@
                 function bodyMat(cv, extra) {
                     var o = {
                         map: new THREE.CanvasTexture(cv),
-                        metalness: stP.matte ? 0.45 : 0.62,
-                        roughness: stP.matte ? 0.58 : 0.3,
-                        envMapIntensity: stP.matte ? 0.85 : 1.4,
+                        /* 车漆：压低金属度与清漆层、提高粗糙度 —— 高光更宽更柔，
+                           是真实车漆的漫反射质感，而不是镜面反光 */
+                        metalness: stP.matte ? 0.38 : 0.46,
+                        roughness: stP.matte ? 0.60 : 0.44,
+                        envMapIntensity: stP.matte ? 0.8 : 1.1,
                         normalMap: flakeNormalTex(),
-                        normalScale: new THREE.Vector2(stP.matte ? 0.55 : 0.42, stP.matte ? 0.55 : 0.42),
-                        clearcoat: stP.matte ? 0.25 : 0.9,
-                        clearcoatRoughness: stP.matte ? 0.4 : 0.06
+                        normalScale: new THREE.Vector2(stP.matte ? 0.55 : 0.4, stP.matte ? 0.55 : 0.4),
+                        clearcoat: stP.matte ? 0.18 : 0.5,
+                        clearcoatRoughness: stP.matte ? 0.45 : 0.2
                     };
                     if (extra) for (var k in extra) o[k] = extra[k];
                     var m = new THREE.MeshPhysicalMaterial(o);
@@ -7071,7 +7199,7 @@
                 var isSuv = (type === 'suv');
                 var isSport = (type === 'coupe' || type === 'hyper');
                 var st = carStyleProfile(config);
-                var bodyMat = new THREE.MeshPhysicalMaterial({ color: color, metalness: st.matte ? 0.45 : 0.6, roughness: st.matte ? 0.58 : 0.32, envMapIntensity: st.matte ? 0.85 : 1.2, clearcoat: st.matte ? 0.25 : 0.9, clearcoatRoughness: st.matte ? 0.4 : 0.07 });
+                var bodyMat = new THREE.MeshPhysicalMaterial({ color: color, metalness: st.matte ? 0.38 : 0.46, roughness: st.matte ? 0.6 : 0.44, envMapIntensity: st.matte ? 0.8 : 1.1, clearcoat: st.matte ? 0.18 : 0.5, clearcoatRoughness: st.matte ? 0.45 : 0.2 });
                 var body;
                 try {
                     var texMats = makeCarBodyTextures(config, color, plateOverride, hiRes, patternOverride);
@@ -7086,6 +7214,64 @@
                 body.scale.set(bw, bodyH3, bl);
                 body.position.y = bodyBot + bodyH3 / 2;
                 grp.add(body);
+
+                /* 外观细节：车门缝隙、门把手、下包围、排气 —— 让车身不再是一整块光面 */
+                var trimMat = carMat('trimD', function() {
+                    return new THREE.MeshStandardMaterial({ color: 0x15171b, metalness: 0.3, roughness: 0.66 });
+                });
+                var handleMat = carMat('handleC', function() {
+                    return new THREE.MeshStandardMaterial({ color: 0xaab2ba, metalness: 0.95, roughness: 0.28 });
+                });
+                for (var sSide = -1; sSide <= 1; sSide += 2) {
+                    /* 门缝：把侧面分成前后两扇门 */
+                    for (var dLi = 0; dLi < 3; dLi++) {
+                        var dLine = new THREE.Mesh(carBoxGeo(), trimMat);
+                        dLine.scale.set(0.014, bodyH3 * 0.92, 0.02);
+                        dLine.position.set(sSide * (bw / 2 + 0.005), bodyBot + bodyH3 * 0.5,
+                                           -bl * 0.26 + dLi * bl * 0.26);
+                        grp.add(dLine);
+                    }
+                    /* 门把手：前后门各一个，略带外凸的镀铬件 */
+                    for (var hI = 0; hI < 2; hI++) {
+                        var hBar = new THREE.Mesh(carBoxGeo(), handleMat);
+                        hBar.scale.set(0.035, 0.055, 0.17);
+                        hBar.position.set(sSide * (bw / 2 + 0.018), bodyBot + bodyH3 * 0.74,
+                                          -bl * 0.04 + hI * bl * 0.26);
+                        grp.add(hBar);
+                        var hBase = new THREE.Mesh(carBoxGeo(), trimMat);
+                        hBase.scale.set(0.018, 0.085, 0.24);
+                        hBase.position.set(sSide * (bw / 2 + 0.006), bodyBot + bodyH3 * 0.74,
+                                           -bl * 0.04 + hI * bl * 0.26);
+                        grp.add(hBase);
+                    }
+                    /* 侧裙：深色下包围，压低视觉重心 */
+                    var skirt = new THREE.Mesh(carBoxGeo(), trimMat);
+                    skirt.scale.set(0.05, bodyH3 * 0.26, bl * 0.84);
+                    skirt.position.set(sSide * (bw / 2 - 0.012), bodyBot + bodyH3 * 0.13, 0);
+                    grp.add(skirt);
+                }
+                /* 前后保险杠下沿 */
+                var lipF = new THREE.Mesh(carBoxGeo(), trimMat);
+                lipF.scale.set(bw * 0.95, bodyH3 * 0.22, 0.05);
+                lipF.position.set(0, bodyBot + bodyH3 * 0.11, bl / 2 - 0.012);
+                grp.add(lipF);
+                var lipR = new THREE.Mesh(carBoxGeo(), trimMat);
+                lipR.scale.set(bw * 0.95, bodyH3 * 0.22, 0.05);
+                lipR.position.set(0, bodyBot + bodyH3 * 0.11, -bl / 2 + 0.012);
+                grp.add(lipR);
+                /* 排气尾喉 */
+                var exhMat = carMat('exhT', function() {
+                    return new THREE.MeshStandardMaterial({ color: 0x9199a1, metalness: 0.95, roughness: 0.3 });
+                });
+                var exhN = Math.min(4, Math.max(1, config.exhausts || 1));
+                for (var eI = 0; eI < exhN; eI++) {
+                    var exOff = exhN === 1 ? 0 : (eI / (exhN - 1) - 0.5) * bw * 0.62;
+                    var exh = new THREE.Mesh(carCylGeo(), exhMat);
+                    exh.rotation.x = Math.PI / 2;
+                    exh.scale.set(0.055, 0.13, 0.055);
+                    exh.position.set(exOff, bodyBot + bodyH3 * 0.2, -bl / 2 - 0.045);
+                    grp.add(exh);
+                }
 
                 var cabW = bw * 0.88;
                 var cabH = bh * (isSuv ? 0.78 : isSport ? 0.5 : 0.62);
@@ -7106,7 +7292,7 @@
                     cab.position.set(0, bodyTop + cabH / 2, cabZ);
                     grp.add(cab);
                     var roofMat = carMat('roofp', function() {
-                        return new THREE.MeshPhysicalMaterial({ color: color, metalness: 0.62, roughness: 0.3, envMapIntensity: 1.2, clearcoat: 0.85, clearcoatRoughness: 0.08 });
+                        return new THREE.MeshPhysicalMaterial({ color: color, metalness: 0.46, roughness: 0.44, envMapIntensity: 1.1, clearcoat: 0.5, clearcoatRoughness: 0.2 });
                     });
                     if (roofStyle === 'round' || roofStyle === 'smooth') {
                         var rY = topW * (roofStyle === 'round' ? 0.17 : 0.11);
@@ -8761,6 +8947,26 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         threeScene.add(T3.leaf[li]);
                     }
 
+                    /* 地表覆盖：立体草 / 麦田（见 rebuildCover） */
+                    (function() {
+                        var cg = new THREE.ConeGeometry(0.5, 1, 3, 1, true);
+                        cg.translate(0, 0.5, 0);
+                        var cp = cg.attributes.position, cc = new Float32Array(cp.count * 3);
+                        for (var ci = 0; ci < cp.count; ci++) {
+                            var ct = cp.getY(ci); /* 根部暗、尖端亮的纵向渐变 */
+                            cc[ci * 3] = 0.42 + 0.58 * ct;
+                            cc[ci * 3 + 1] = 0.46 + 0.54 * ct;
+                            cc[ci * 3 + 2] = 0.36 + 0.52 * ct;
+                        }
+                        cg.setAttribute('color', new THREE.BufferAttribute(cc, 3));
+                        T3.grass = new THREE.InstancedMesh(cg,
+                            new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }), COVER_MAX);
+                        T3.grass.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(COVER_MAX * 3).fill(1), 3);
+                        T3.grass.frustumCulled = false;
+                        T3.grass.count = 0;
+                        threeScene.add(T3.grass);
+                    })();
+
                     var boxGeo = new THREE.BoxGeometry(1, 1, 1);
                     _m3n('地形植被');
                     var roofGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -9421,6 +9627,139 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 threeCamera.projectionMatrixInverse.copy(threeCamera.projectionMatrix).invert();
             }
 
+            /* ==================== 地表覆盖：立体草 / 麦田 ====================
+               草叶与麦穗贴着地形成片生长，让地面不再是单色色块；
+               靠近车轮的会伏倒并向两侧分开，离开后慢慢回弹。 */
+            var COVER_MAX = 7000;
+            var coverN = 0, covBX = 1e9, covBZ = 1e9;
+            var coverX = null, coverY = null, coverZ = null, coverSc = null;
+            var coverRot = null, coverFlat = null, coverOx = null, coverOz = null;
+            var coverTx = null, coverTz = null;
+            var _covDummy = null;
+
+            function rebuildCover() {
+                if (!T3.grass) return;
+                var bx = Math.round(camX / 26) * 26, bz = Math.round(camZ / 26) * 26;
+                if (bx === covBX && bz === covBZ) return;
+                covBX = bx; covBZ = bz;
+                if (!coverX) {
+                    coverX = new Float32Array(COVER_MAX); coverY = new Float32Array(COVER_MAX);
+                    coverZ = new Float32Array(COVER_MAX); coverSc = new Float32Array(COVER_MAX * 3);
+                    coverRot = new Float32Array(COVER_MAX); coverFlat = new Float32Array(COVER_MAX);
+                    coverOx = new Float32Array(COVER_MAX); coverOz = new Float32Array(COVER_MAX);
+                    coverTx = new Float32Array(COVER_MAX); coverTz = new Float32Array(COVER_MAX);
+                }
+                var dummy = _covDummy || (_covDummy = new THREE.Object3D());
+                var R = 56, R2 = R * R, step = 1.10;
+                /* 采样密度按上限自适应：保证整个圆形范围都被覆盖，不会只铺一半 */
+                var cells = Math.pow(Math.ceil(2 * R / step) + 1, 2);
+                if (cells > COVER_MAX) step *= Math.sqrt(cells / COVER_MAX);
+                var i0 = Math.floor((camX - R) / step), i1 = Math.ceil((camX + R) / step);
+                var j0 = Math.floor((camZ - R) / step), j1 = Math.ceil((camZ + R) / step);
+                var n = 0, maxN = COVER_MAX;
+                for (var j = j0; j <= j1 && n < maxN; j++) {
+                    for (var i = i0; i <= i1 && n < maxN; i++) {
+                        var x = i * step + (noiseHash(i * 3 + 1, j * 7 + 2) - 0.5) * step * 1.5;
+                        var z = j * step + (noiseHash(i * 5 + 9, j * 2 + 4) - 0.5) * step * 1.5;
+                        var dx = x - camX, dz = z - camZ;
+                        var d2 = dx * dx + dz * dz;
+                        if (d2 > R2) continue;
+                        var tt = getTerrainType(x, z);
+                        if (tt === 'water' || tt === 'asphalt' || tt === 'gravel' ||
+                            tt === 'mud' || tt === 'snow' || tt === 'sand') continue;
+                        var dd = 4;
+                        var hx = getTerrainHeight(x + dd, z) - getTerrainHeight(x - dd, z);
+                        var hz = getTerrainHeight(x, z + dd) - getTerrainHeight(x, z - dd);
+                        var slope = Math.sqrt(hx * hx + hz * hz) / (2 * dd);
+                        if (slope > 0.55) continue;
+                        var isWheat = false;
+                        if (slope < 0.13 && (tt === 'grass' || tt === 'hill' || tt === 'plateau') &&
+                            fbm(x * 0.0042 + 41.7, z * 0.0042 - 17.3, 2) > 0.70) {
+                            isWheat = true;                       /* 麦田：连片的平坦耕地 */
+                        } else if (fbm(x * 0.03 + 5.1, z * 0.03 - 2.6, 2) > 0.63) {
+                            continue;                              /* 草径：噪声高处不长草，踩出天然小路 */
+                        } else if (fbm(x * 0.115 - 8.4, z * 0.115 + 3.9, 2) < 0.44) {
+                            continue;                              /* 成簇生长：留出裸土空隙，草是一丛一丛的 */
+                        }
+                        var dist = Math.sqrt(d2);
+                        var fade = 1 - smooth01((dist - R * 0.74) / (R * 0.26));
+                        if (fade <= 0.03) continue;
+                        var hgt = isWheat ? 1.00 + noiseHash(i + 31, j + 17) * 0.55
+                                          : 0.34 + noiseHash(i + 7, j + 13) * 0.46;
+                        var wid = isWheat ? 0.13 + noiseHash(i + 3, j + 5) * 0.07
+                                          : 0.085 + noiseHash(i + 11, j + 19) * 0.075;
+                        var y = getTerrainHeight(x, z) - 0.06;
+                        var rot = noiseHash(i * 13 + 2, j * 17 + 8) * 6.283;
+                        /* 轻微歪斜：让草丛看起来自然生长，而不是整齐的锥体 */
+                        var tX = (noiseHash(i * 17 + 6, j * 3 + 21) - 0.5) * 0.42;
+                        var tZ = (noiseHash(i * 23 + 14, j * 29 + 5) - 0.5) * 0.42;
+                        coverX[n] = x; coverY[n] = y; coverZ[n] = z; coverRot[n] = rot;
+                        coverTx[n] = tX; coverTz[n] = tZ;
+                        coverSc[n * 3] = wid; coverSc[n * 3 + 1] = hgt * fade; coverSc[n * 3 + 2] = wid;
+                        coverFlat[n] = 0; coverOx[n] = 0; coverOz[n] = 0;
+                        dummy.position.set(x, y, z);
+                        dummy.rotation.set(tX, rot, tZ);
+                        dummy.scale.set(wid, hgt * fade, wid);
+                        dummy.updateMatrix();
+                        T3.grass.setMatrixAt(n, dummy.matrix);
+                        var gk = noiseHash(i * 7 + 41, j * 11 + 23);
+                        if (isWheat) {
+                            T3.grass.setColorAt(n, _col.setRGB(0.95 - gk * 0.16, 0.79 - gk * 0.15, 0.30 - gk * 0.10));
+                        } else {
+                            T3.grass.setColorAt(n, _col.setRGB(0.17 + gk * 0.16, 0.46 + gk * 0.30, 0.11 + gk * 0.13));
+                        }
+                        n++;
+                    }
+                }
+                coverN = n;
+                T3.grass.count = n;
+                T3.grass.instanceMatrix.needsUpdate = true;
+                if (T3.grass.instanceColor) T3.grass.instanceColor.needsUpdate = true;
+                T3.grass.visible = n > 0;
+            }
+
+            function updateCover(dt) {
+                if (!T3.grass || !coverN || !coverX) return;
+                var st = dt > 0 ? (dt > 0.1 ? 0.1 : dt) : 0.016;
+                var px = player.x, pz = player.z;
+                var dR2 = 2.6 * 2.6;
+                var dummy = _covDummy;
+                var changed = false;
+                for (var i = 0; i < coverN; i++) {
+                    var dx = wrapDelta(coverX[i] - px), dz = wrapDelta(coverZ[i] - pz);
+                    var d2 = dx * dx + dz * dz;
+                    var f = coverFlat[i], nf = f;
+                    var ox = coverOx[i], oz = coverOz[i];
+                    if (d2 < dR2) {
+                        nf = 1;                                   /* 被车压倒 */
+                        var d = Math.sqrt(d2) || 1;
+                        var push = st * 3.0;                      /* 同时向两侧分开 */
+                        ox += dx / d * push; oz += dz / d * push;
+                        var om = Math.sqrt(ox * ox + oz * oz);
+                        if (om > 1.0) { ox *= 1.0 / om; oz *= 1.0 / om; }
+                    } else {
+                        if (f > 0) { nf = f - st * 0.32; if (nf < 0) nf = 0; }
+                        if (ox !== 0 || oz !== 0) {
+                            var dk = st * 0.75;
+                            ox = ox > dk ? ox - dk : (ox < -dk ? ox + dk : 0);
+                            oz = oz > dk ? oz - dk : (oz < -dk ? oz + dk : 0);
+                        }
+                    }
+                    if (nf === f && ox === coverOx[i] && oz === coverOz[i]) continue;
+                    coverFlat[i] = nf; coverOx[i] = ox; coverOz[i] = oz;
+                    changed = true;
+                    var k = nf * 0.88;
+                    dummy.position.set(coverX[i] + ox, coverY[i] - nf * 0.05, coverZ[i] + oz);
+                    dummy.rotation.set(nf * 0.95 + coverTx[i], coverRot[i], coverTz[i]);
+                    dummy.scale.set(coverSc[i * 3] * (1 + nf * 0.55),
+                                    coverSc[i * 3 + 1] * (1 - k),
+                                    coverSc[i * 3 + 2] * (1 + nf * 0.55));
+                    dummy.updateMatrix();
+                    T3.grass.setMatrixAt(i, dummy.matrix);
+                }
+                if (changed) T3.grass.instanceMatrix.needsUpdate = true;
+            }
+
             function updateThree(dt, colors) {
                 updateRankPillars();
                 if (treesFalling.length) {
@@ -9476,6 +9815,8 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
 
                 rebuildTerrain();
                 rebuildTrees();
+                rebuildCover();
+                updateCover(dt);
                 applyLeafWind(performance.now() * 0.001);
 
                 if (T3.player) {
@@ -9667,7 +10008,14 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         gameActive = false;
                     } catch (e) { console.error('启动初始化失败:', e); }
                     var steps = [
-                        ['加载地表贴图', function() { if (!texBuilt) { texBuilt = true; buildTerrainTextures(); loadRealTerrainTextures(); preloadPhotoTextures(); } }],
+                        ['加载地表贴图', function() {
+                            var go = function() {
+                                if (!texBuilt) { texBuilt = true; buildTerrainTextures(); loadRealTerrainTextures(); preloadPhotoTextures(); }
+                            };
+                            /* 分包构建时贴图是独立文件、异步到达，必须等它就绪再建纹理 */
+                            if (window.__TEX_READY) return window.__TEX_READY.then(go);
+                            go();
+                        }],
                         ['种植植被', generateTrees],
                         ['建造城市', generateBuildings],
                         ['架设广告牌', generateBillboards],
@@ -9703,9 +10051,13 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         var st = steps[si++];
                         if (fhLoadEl && st[0]) fhLoadEl.textContent = st[0] + '…';
                         var _st0 = fhNow();
-                        try { st[1](); } catch (e) { console.error('启动步骤失败:', st[0], e); }
+                        var _ret;
+                        try { _ret = st[1](); } catch (e) { console.error('启动步骤失败:', st[0], e); }
                         fhStepLog.push([st[0] || '完成', Math.round(fhNow() - _st0)]);
-                        setTimeout(nextStep, 12);
+                        /* 步骤可以返回 Promise（例如等待异步分包资源），完成后再推进 */
+                        if (_ret && typeof _ret.then === 'function') {
+                            _ret.then(function() { setTimeout(nextStep, 12); }, function() { setTimeout(nextStep, 12); });
+                        } else setTimeout(nextStep, 12);
                     }
                     setTimeout(nextStep, 12);
                 }
