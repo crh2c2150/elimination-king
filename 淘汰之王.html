@@ -3888,7 +3888,7 @@
             function generateTrees() {
                 trees = [];
                 var attempts = 0;
-                var maxAttempts = TREE_COUNT * 6;
+                var maxAttempts = TREE_COUNT * 9;
                 var SPECIES = [
                     { type: 'pine',   color: '#1a3a1a', color2: '#255025', hMin: 14, hMax: 30, w: 0.55 },
                     { type: 'pine',   color: '#14301c', color2: '#1e4428', hMin: 18, hMax: 36, w: 0.48 },
@@ -3906,6 +3906,13 @@
                     { type: 'bush', color: '#7a6a4a', color2: '#8a7a52', hMin: 2.5, hMax: 5, w: 1.15 },
                     { type: 'palm', color: '#4a6a3a', color2: '#5a7a42', hMin: 9, hMax: 16, w: 0.55 }
                 ];
+                /* 山地树种：耐寒针叶与高山灌木，个头矮、抗风，同样能被车撞断 */
+                var MNT_SPECIES = [
+                    { type: 'pine',  color: '#1c3a26', color2: '#2b4f33', hMin: 9,  hMax: 20, w: 0.50 },
+                    { type: 'pine',  color: '#16301f', color2: '#24462c', hMin: 7,  hMax: 16, w: 0.44 },
+                    { type: 'birch', color: '#7f8a4a', color2: '#a8a35a', hMin: 8,  hMax: 15, w: 0.50 },
+                    { type: 'bush',  color: '#2f4a30', color2: '#41603a', hMin: 2.5, hMax: 6, w: 1.05 }
+                ];
                 while (trees.length < TREE_COUNT && attempts < maxAttempts) {
                     attempts++;
                     var x = (Math.random() - 0.5) * WORLD_SIZE * 1.8;
@@ -3913,24 +3920,33 @@
                     var distFromCenter = Math.sqrt(x * x + z * z);
                     if (distFromCenter < WORLD_SIZE * 0.14) continue;
                     if (isOnRoad(x, z)) continue;
-                    if (isOnMountain(x, z)) continue;
                     var terrainType = getTerrainType(x, z);
+                    var isMnt = isOnMountain(x, z) || terrainType === 'mountain';
                     var desert = (terrainType === 'sand' || terrainType === 'dirt');
-                    var allowed = (terrainType === 'forest' || terrainType === 'grass' ||
-                                   terrainType === 'hill' || terrainType === 'mud' ||
-                                   terrainType === 'plateau' || desert);
-                    if (!allowed) continue;
-                    if (desert) {
-                        if (Math.random() < 0.92) continue;
-                    } else if (terrainType !== 'forest' && Math.random() < 0.45) continue;
-                    var clusterSize = desert ? 1
+                    if (isMnt) {
+                        /* 山上也长树：稀疏、成小丛，越接近雪线越少 */
+                        if (terrainType === 'water' || terrainType === 'sand' ||
+                            terrainType === 'mud' || terrainType === 'plateau') continue;
+                        if (terrainType === 'snow' && Math.random() < 0.72) continue;
+                        if (Math.random() < 0.30) continue;
+                    } else {
+                        var allowed = (terrainType === 'forest' || terrainType === 'grass' ||
+                                       terrainType === 'hill' || terrainType === 'mud' ||
+                                       terrainType === 'plateau' || desert);
+                        if (!allowed) continue;
+                        if (desert) {
+                            if (Math.random() < 0.92) continue;
+                        } else if (terrainType !== 'forest' && Math.random() < 0.45) continue;
+                    }
+                    var clusterSize = isMnt ? 2 + Math.floor(Math.random() * 3)
+                        : desert ? 1
                         : terrainType === 'forest'
                         ? 3 + Math.floor(Math.random() * 5)
                         : 1 + Math.floor(Math.random() * 3);
                     for (var c = 0; c < clusterSize; c++) {
-                        var tx = x + (Math.random() - 0.5) * 46;
-                        var tz = z + (Math.random() - 0.5) * 46;
-                        var spPool = desert ? DESERT_SPECIES : SPECIES;
+                        var tx = x + (Math.random() - 0.5) * (isMnt ? 34 : 46);
+                        var tz = z + (Math.random() - 0.5) * (isMnt ? 34 : 46);
+                        var spPool = isMnt ? MNT_SPECIES : (desert ? DESERT_SPECIES : SPECIES);
                         var sp = spPool[Math.floor(Math.random() * spPool.length)];
                         trees.push({
                             x: tx, z: tz, y: groundH(tx, tz),
@@ -6667,6 +6683,17 @@
                         var rlz = bdx * bs + bdz * bc;
                         if (Math.abs(rlx) < b.w / 2 + 2.4 && Math.abs(rlz) < b.d / 2 + 2.4) return true;
                     } else if (Math.abs(bdx) < b.w / 2 + 2.4 && Math.abs(bdz) < b.d / 2 + 2.4) return true;
+                }
+                /* 前院绿篱：矮墙一样的庭院边界，撞上去会挡住车 */
+                for (var yb = 0; yb < yardBlocks.length; yb++) {
+                    var yblk = yardBlocks[yb];
+                    var ydx = x - yblk.x, ydz = z - yblk.z;
+                    if (ydx * ydx + ydz * ydz > 100) continue;
+                    var yro = yblk.rot || 0;
+                    var yc = Math.cos(-yro), ys = Math.sin(-yro);
+                    var ylx = ydx * yc - ydz * ys;
+                    var ylz = ydx * ys + ydz * yc;
+                    if (Math.abs(ylx) < yblk.w / 2 + 1.6 && Math.abs(ylz) < yblk.d / 2 + 1.6) return true;
                 }
                 return false;
             }
@@ -12327,7 +12354,10 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                     _m3n('地形植被');
                     var roofGeo = new THREE.BoxGeometry(1, 1, 1);
                     var roofDetGeo = new THREE.BoxGeometry(1, 1, 1);
-                    var roofDetMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+                    /* 屋顶配件/基座/大门用 instanceColor 上色：需要顶点色通道才生效 */
+                    var _rdp = roofDetGeo.attributes.position;
+                    roofDetGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(_rdp.count * 3).fill(1), 3));
+                    var roofDetMat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
                     var roofDets = [];
                     var _rdDummy = new THREE.Object3D();
                     function pushRoofDet(x, y, z, ry, sx, sy, sz, col) {
@@ -12349,6 +12379,15 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         mesh.userData.bld = b;
                         threeScene.add(mesh);
                         T3.blds.push(mesh);
+                        /* 基座（裙墙）+ 正门：楼不是直接插进地里，沿街面有门可进 */
+                        var plinthH = Math.max(0.9, Math.min(2.2, b.h * 0.06));
+                        var pc1 = shadeColor('#55585e', ((b.seed || 0) % 200) / 200 * 30 - 15);
+                        pushRoofDet(b.x, b.y + plinthH * 0.5, b.z, b.rot || 0,
+                                    b.w + 0.7, plinthH, b.d + 0.7, pc1);
+                        var dOx = Math.sin(b.rot || 0), dOz = Math.cos(b.rot || 0);
+                        pushRoofDet(b.x + dOx * (b.d * 0.5 + 0.42), b.y + plinthH + 1.15,
+                                    b.z + dOz * (b.d * 0.5 + 0.42), b.rot || 0,
+                                    Math.min(2.4, b.w * 0.3), 2.3, 0.16, '#39291f');
                         var rmat = new THREE.MeshLambertMaterial({ color: new THREE.Color(b.roofColor || '#555555') });
                         var pitched = (b.style === 'house' || b.style === 'villa');
                         var roof;
@@ -12408,6 +12447,42 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         T3.roofDet.frustumCulled = false;
                         threeScene.add(T3.roofDet);
                     }
+
+                    /* ==================== 城区街区：人行道 / 路灯 / 庭院 ====================
+                       沿城镇街道两侧铺硬化人行道（带路缘），街边立挑臂路灯，
+                       楼房门前补门阶与前院绿篱 —— 让房区读起来是
+                       「柏油路 + 街道 + 楼房 + 社区」，而不是散落的盒子。 */
+                    (function () {
+                        function flatGeo() {
+                            var g = new THREE.BoxGeometry(1, 1, 1);
+                            var p = g.attributes.position;
+                            g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(1), 3));
+                            return g;
+                        }
+                        var wm = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+                        T3.walk = new THREE.InstancedMesh(flatGeo(), wm, TOWN_WALK_MAX);
+                        T3.walk.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(TOWN_WALK_MAX * 3).fill(1), 3);
+                        T3.walk.frustumCulled = false; T3.walk.count = 0;
+                        threeScene.add(T3.walk);
+
+                        T3.pole = new THREE.InstancedMesh(flatGeo(), wm, TOWN_POLE_MAX);
+                        T3.pole.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(TOWN_POLE_MAX * 3).fill(1), 3);
+                        T3.pole.frustumCulled = false; T3.pole.count = 0;
+                        threeScene.add(T3.pole);
+
+                        /* 灯头自发光感：Basic 材质不受日夜光照影响，夜里也是暖白光 */
+                        T3.head = new THREE.InstancedMesh(flatGeo(),
+                            new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true }), TOWN_POLE_MAX);
+                        T3.head.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(TOWN_POLE_MAX * 3).fill(1), 3);
+                        T3.head.frustumCulled = false; T3.head.count = 0;
+                        threeScene.add(T3.head);
+
+                        T3.hedge = new THREE.InstancedMesh(flatGeo(), wm, TOWN_YARD_MAX);
+                        T3.hedge.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(TOWN_YARD_MAX * 3).fill(1), 3);
+                        T3.hedge.frustumCulled = false; T3.hedge.count = 0;
+                        threeScene.add(T3.hedge);
+                    })();
+                    _m3n('街区');
 
                     var boardTexCache = {};
                     for (var ci2 = 0; ci2 < billboards.length; ci2++) {
@@ -13009,6 +13084,21 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 }
                 var dummy = _covDummy || (_covDummy = new THREE.Object3D());
                 var R = 56, R2 = R * R, step = 1.10;
+                /* 城区人行道带内不长草：下面是硬化的路面，草会穿模出来 */
+                var cwStreets = null;
+                if (roadStreets && roadStreets.length) {
+                    cwStreets = [];
+                    for (var s1 = 0; s1 < roadStreets.length && cwStreets.length < 18; s1++) {
+                        var q1 = roadStreets[s1];
+                        var qlx = (q1.bx - q1.ax) * 0.5, qlz = (q1.bz - q1.az) * 0.5;
+                        var ql = Math.sqrt(qlx * qlx + qlz * qlz) + R + 24;
+                        var qdx = wrapDelta((q1.ax + q1.bx) * 0.5 - camX);
+                        var qdz = wrapDelta((q1.az + q1.bz) * 0.5 - camZ);
+                        if (qdx * qdx + qdz * qdz > ql * ql) continue;
+                        cwStreets.push(q1);
+                    }
+                    if (!cwStreets.length) cwStreets = null;
+                }
                 /* 采样密度按上限自适应：保证整个圆形范围都被覆盖，不会只铺一半 */
                 var cells = Math.pow(Math.ceil(2 * R / step) + 1, 2);
                 if (cells > COVER_MAX) step *= Math.sqrt(cells / COVER_MAX);
@@ -13022,6 +13112,21 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         var dx = x - camX, dz = z - camZ;
                         var d2 = dx * dx + dz * dz;
                         if (d2 > R2) continue;
+                        if (cwStreets) {
+                            var onWalk = false;
+                            for (var s2 = 0; s2 < cwStreets.length; s2++) {
+                                var q2 = cwStreets[s2];
+                                var qx = q2.bx - q2.ax, qz = q2.bz - q2.az;
+                                var ql2 = qx * qx + qz * qz;
+                                if (ql2 < 1) continue;
+                                var tp = ((x - q2.ax) * qx + (z - q2.az) * qz) / ql2;
+                                if (tp < 0) tp = 0; else if (tp > 1) tp = 1;
+                                var ex2 = x - (q2.ax + qx * tp), ez2 = z - (q2.az + qz * tp);
+                                var dd2 = Math.sqrt(ex2 * ex2 + ez2 * ez2);
+                                if (dd2 > 14.3 && dd2 < 18.5) { onWalk = true; break; }
+                            }
+                            if (onWalk) continue;
+                        }
                         var tt = getTerrainType(x, z);
                         if (tt === 'water' || tt === 'asphalt' || tt === 'gravel' ||
                             tt === 'mud' || tt === 'snow' || tt === 'sand') continue;
@@ -13129,6 +13234,193 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 T3.rock.visible = n > 0;
             }
 
+            /* ==================== 城区街区：人行道 / 路灯 / 庭院 ====================
+               沿城镇街道两侧铺硬化人行道（草不长在上面），街边立挑臂路灯，
+               楼房门前补门阶与前院绿篱，让房区成为完整的社区而不是散落的盒子。 */
+            var TOWN_WALK_MAX = 1500, TOWN_POLE_MAX = 420, TOWN_YARD_MAX = 640;
+            var townBX = 1e9, townBZ = 1e9;
+            var yardBlocks = [];                    /* 绿篱等庭院障碍（供碰撞检测） */
+            /* 柏油路是按 13m 路格绘制的，路缘最远可到中线 13.9m 外，
+               所以人行道从 16.4m 起铺，保证既贴着路、又不压在路面上 */
+            var SW_OFF = 16.4, LAMP_OFF = 15.2;
+            function townBlocked(px, pz, margin) {
+                for (var i = 0; i < buildings.length; i++) {
+                    var b = buildings[i];
+                    var bdx = px - b.x, bdz = pz - b.z;
+                    if (bdx * bdx + bdz * bdz > 3600) continue;
+                    var e = b.rot || 0;
+                    var c = Math.cos(e), s = Math.sin(e);
+                    var lx = bdx * c - bdz * s;
+                    var lz = bdx * s + bdz * c;
+                    if (Math.abs(lx) < b.w * 0.5 + margin && Math.abs(lz) < b.d * 0.5 + margin) return true;
+                }
+                return false;
+            }
+            function rebuildTown() {
+                if (!T3.walk) return;
+                var bx = Math.round(camX / 40) * 40, bz = Math.round(camZ / 40) * 40;
+                if (bx === townBX && bz === townBZ) return;
+                townBX = bx; townBZ = bz;
+                var dummy = _covDummy || (_covDummy = new THREE.Object3D());
+                var R = 150, R2 = R * R;
+                var nW = 0, nP = 0, nY = 0;
+                var d4 = 4;
+                yardBlocks.length = 0;
+
+                function flatOK(px, pz, maxSlope) {
+                    var tt = getTerrainType(px, pz);
+                    if (tt === 'water' || tt === 'asphalt' || tt === 'snow') return false;
+                    var slx = getTerrainHeight(px + d4, pz) - getTerrainHeight(px - d4, pz);
+                    var slz = getTerrainHeight(px, pz + d4) - getTerrainHeight(px, pz - d4);
+                    if (Math.sqrt(slx * slx + slz * slz) / (2 * d4) > maxSlope) return false;
+                    return true;
+                }
+                /* 取板子四角的最低地面高度，让铺装贴地而不是悬空 */
+                function slabMinY(cx, cz, yaw, hw, hl) {
+                    var c = Math.cos(yaw), s = Math.sin(yaw);
+                    var m = 1e9;
+                    for (var q = 0; q < 4; q++) {
+                        var lx = (q & 1) ? hw : -hw;
+                        var lz = (q & 2) ? hl : -hl;
+                        var h = getTerrainHeight(cx + lx * c + lz * s, cz - lx * s + lz * c);
+                        if (h < m) m = h;
+                    }
+                    return m;
+                }
+
+                /* ---------- 沿街人行道 + 路灯 ---------- */
+                for (var si = 0; si < roadStreets.length && nW < TOWN_WALK_MAX; si++) {
+                    var st = roadStreets[si];
+                    var sdx = st.bx - st.ax, sdz = st.bz - st.az;
+                    var sLen = Math.sqrt(sdx * sdx + sdz * sdz);
+                    if (sLen < 1) continue;
+                    /* 粗筛：只处理相机附近的街道段 */
+                    var mdx = wrapDelta((st.ax + st.bx) * 0.5 - camX);
+                    var mdz = wrapDelta((st.az + st.bz) * 0.5 - camZ);
+                    var reach = sLen * 0.5 + R + 24;
+                    if (mdx * mdx + mdz * mdz > reach * reach) continue;
+                    var ux = sdx / sLen, uz = sdz / sLen;
+                    var nx = -uz, nz = ux;
+                    var yaw = Math.atan2(ux, uz);
+                    var STEP = 7;
+                    var nSeg = Math.floor(sLen / STEP);
+                    for (var k = 0; k <= nSeg && nW < TOWN_WALK_MAX; k++) {
+                        var t01 = k * STEP / sLen;
+                        if (t01 > 1) t01 = 1;
+                        var sx = st.ax + sdx * t01, sz = st.az + sdz * t01;
+                        for (var side = -1; side <= 1 && nW < TOWN_WALK_MAX; side += 2) {
+                            var dxw = wrapDelta(sx + nx * side * SW_OFF - camX);
+                            var dzw = wrapDelta(sz + nz * side * SW_OFF - camZ);
+                            if (dxw * dxw + dzw * dzw > R2) continue;
+                            var px = camX + dxw, pz = camZ + dzw;
+                            if (!flatOK(px, pz, 0.30)) continue;
+                            if (townBlocked(px, pz, 2.4)) continue;
+                            var gh = slabMinY(px, pz, yaw, 1.7, 3.5);
+                            dummy.position.set(px, gh + 0.10, pz);
+                            dummy.rotation.set(0, yaw, 0);
+                            dummy.scale.set(3.4, 0.30, 7.0);
+                            dummy.updateMatrix();
+                            T3.walk.setMatrixAt(nW, dummy.matrix);
+                            var wk = noiseHash(k * 7 + (side > 0 ? 3 : 19), si * 13 + 5);
+                            T3.walk.setColorAt(nW, _col.setRGB(0.46 + wk * 0.13, 0.45 + wk * 0.13, 0.42 + wk * 0.12));
+                            nW++;
+                        }
+                        /* 路灯：约每 63m 一根，两侧交替，灯头挑向路心 */
+                        if (nP < TOWN_POLE_MAX && k % 9 === 0) {
+                            var lside = (((k / 9) | 0) % 2) ? 1 : -1;
+                            var ldxw = wrapDelta(sx + nx * lside * LAMP_OFF - camX);
+                            var ldzw = wrapDelta(sz + nz * lside * LAMP_OFF - camZ);
+                            if (ldxw * ldxw + ldzw * ldzw > R2) continue;
+                            var lx = camX + ldxw, lz = camZ + ldzw;
+                            if (flatOK(lx, lz, 0.34) && !townBlocked(lx, lz, 1.6)) {
+                                var ly = getTerrainHeight(lx, lz);
+                                dummy.position.set(lx, ly + 0.1, lz);
+                                dummy.rotation.set(0, 0, 0);
+                                dummy.scale.set(0.24, 7.2, 0.24);
+                                dummy.updateMatrix();
+                                T3.pole.setMatrixAt(nP, dummy.matrix);
+                                T3.pole.setColorAt(nP, _col.setHex(0x3a4046));
+                                dummy.position.set(lx - nx * lside * 1.1, ly + 7.1, lz - nz * lside * 1.1);
+                                dummy.rotation.set(0, yaw, 0);
+                                dummy.scale.set(1.6, 0.34, 0.62);
+                                dummy.updateMatrix();
+                                T3.head.setMatrixAt(nP, dummy.matrix);
+                                var hk = noiseHash(k * 3 + 7, si * 5 + 11);
+                                T3.head.setColorAt(nP, _col.setRGB(1.0, 0.93 - hk * 0.06, 0.76 - hk * 0.10));
+                                nP++;
+                            }
+                        }
+                    }
+                }
+
+                /* ---------- 楼房门前：门阶 + 前院绿篱（社区边界） ---------- */
+                for (var bi = 0; bi < buildings.length && nY < TOWN_YARD_MAX; bi++) {
+                    var b = buildings[bi];
+                    var bdx = wrapDelta(b.x - camX), bdz = wrapDelta(b.z - camZ);
+                    var brr = Math.max(b.w, b.d) * 0.5 + 34;
+                    if (bdx * bdx + bdz * bdz > (R + brr) * (R + brr)) continue;
+                    var e = b.rot || 0;
+                    var fwx = Math.sin(e), fwz = Math.cos(e);      /* 正面（朝街）方向 */
+                    var sxx = Math.cos(e), szz = -Math.sin(e);      /* 正面内的横向 */
+                    var dHalf = b.d * 0.5;
+
+                    /* 门阶 / 车道：从大门向外接一步台阶 */
+                    if (nW < TOWN_WALK_MAX) {
+                        var gx = b.x + fwx * (dHalf + 2.4), gz = b.z + fwz * (dHalf + 2.4);
+                        var gdx = wrapDelta(gx - camX), gdz = wrapDelta(gz - camZ);
+                        if (gdx * gdx + gdz * gdz < (R + brr) * (R + brr) && flatOK(gx, gz, 0.26)) {
+                            var ghW = Math.min(b.w * 0.78, 11) * 0.5;
+                            var gy = slabMinY(gx, gz, e, ghW, 2.6);
+                            dummy.position.set(gx, gy + 0.09, gz);
+                            dummy.rotation.set(0, e, 0);
+                            dummy.scale.set(ghW * 2, 0.24, 5.2);
+                            dummy.updateMatrix();
+                            T3.walk.setMatrixAt(nW, dummy.matrix);
+                            var gk = noiseHash(bi * 11 + 3, 7);
+                            T3.walk.setColorAt(nW, _col.setRGB(0.45 + gk * 0.13, 0.44 + gk * 0.13, 0.42 + gk * 0.11));
+                            nW++;
+                        }
+                    }
+
+                    /* 前院绿篱：贴着宅基地前缘两段，中间留出大门 / 车道口 */
+                    var hz = dHalf + 1.6;
+                    for (var hs = -1; hs <= 1 && nY < TOWN_YARD_MAX; hs += 2) {
+                        var hx = b.x + fwx * hz + sxx * (b.w * 0.5 + 1.5) * hs;
+                        var hzz = b.z + fwz * hz + szz * (b.w * 0.5 + 1.5) * hs;
+                        var hdx = wrapDelta(hx - camX), hdz = wrapDelta(hzz - camZ);
+                        if (hdx * hdx + hdz * hdz > (R + brr) * (R + brr)) continue;
+                        if (!flatOK(hx, hzz, 0.3)) continue;
+                        var hy = slabMinY(hx, hzz, e, 3.25, 0.3);
+                        dummy.position.set(hx, hy + 0.4, hzz);
+                        dummy.rotation.set(0, e, 0);
+                        dummy.scale.set(6.5, 0.82, 0.55);
+                        dummy.updateMatrix();
+                        T3.hedge.setMatrixAt(nY, dummy.matrix);
+                        var gk2 = noiseHash(bi * 5 + hs + 2, 13);
+                        T3.hedge.setColorAt(nY, _col.setRGB(0.14 + gk2 * 0.10, 0.30 + gk2 * 0.16, 0.12 + gk2 * 0.08));
+                        yardBlocks.push({ x: hx, z: hzz, rot: e, w: 6.5, d: 0.55 });
+                        nY++;
+                    }
+                }
+
+                T3.walk.count = nW;
+                T3.walk.instanceMatrix.needsUpdate = true;
+                if (T3.walk.instanceColor) T3.walk.instanceColor.needsUpdate = true;
+                T3.walk.visible = nW > 0;
+                T3.pole.count = nP;
+                T3.pole.instanceMatrix.needsUpdate = true;
+                if (T3.pole.instanceColor) T3.pole.instanceColor.needsUpdate = true;
+                T3.pole.visible = nP > 0;
+                T3.head.count = nP;
+                T3.head.instanceMatrix.needsUpdate = true;
+                if (T3.head.instanceColor) T3.head.instanceColor.needsUpdate = true;
+                T3.head.visible = nP > 0;
+                T3.hedge.count = nY;
+                T3.hedge.instanceMatrix.needsUpdate = true;
+                if (T3.hedge.instanceColor) T3.hedge.instanceColor.needsUpdate = true;
+                T3.hedge.visible = nY > 0;
+            }
+
             function updateCover(dt) {
                 if (!T3.grass || !coverN || !coverX) return;
                 var st = dt > 0 ? (dt > 0.1 ? 0.1 : dt) : 0.016;
@@ -13228,6 +13520,7 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 rebuildTrees();
                 rebuildCover();
                 rebuildRocks();
+                rebuildTown();
                 updateCover(dt);
                 applyLeafWind(performance.now() * 0.001);
 

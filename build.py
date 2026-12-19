@@ -8,7 +8,7 @@ import os
 import re
 import sys
 
-EXPECT_MD5 = "0b10e7c967203b796e29f2a12e004fe3"
+EXPECT_MD5 = "6c61896b4d041a7299fd434b81dae159"
 OUT = "淘汰之王.html"
 
 # 音频分片不进主脚本：改以 <script type="text/plain"> 原文存放，
