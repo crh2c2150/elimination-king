@@ -10501,6 +10501,16 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         T3.grass.frustumCulled = false;
                         T3.grass.count = 0;
                         threeScene.add(T3.grass);
+
+                        /* 坡地碎石：山体与陡坡上散落的石头 */
+                        var rg = new THREE.TetrahedronGeometry(0.5, 0);
+                        T3.rock = new THREE.InstancedMesh(rg,
+                            new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0.04 }),
+                            ROCK_MAX);
+                        T3.rock.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(ROCK_MAX * 3).fill(1), 3);
+                        T3.rock.frustumCulled = false;
+                        T3.rock.count = 0;
+                        threeScene.add(T3.rock);
                     })();
 
                     var boxGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -11167,6 +11177,8 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                草叶与麦穗贴着地形成片生长，让地面不再是单色色块；
                靠近车轮的会伏倒并向两侧分开，离开后慢慢回弹。 */
             var COVER_MAX = 7000;
+            var ROCK_MAX = 300;
+            var rockN = 0, rockBX = 1e9, rockBZ = 1e9;
             var coverN = 0, covBX = 1e9, covBZ = 1e9;
             var coverX = null, coverY = null, coverZ = null, coverSc = null;
             var coverRot = null, coverFlat = null, coverOx = null, coverOz = null;
@@ -11252,6 +11264,59 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 T3.grass.instanceMatrix.needsUpdate = true;
                 if (T3.grass.instanceColor) T3.grass.instanceColor.needsUpdate = true;
                 T3.grass.visible = n > 0;
+            }
+
+            /* 坡地碎石：山体、陡坡与砾石地上散落的石头，让山不再是一整块光面 */
+            function rebuildRocks() {
+                if (!T3.rock) return;
+                var bx = Math.round(camX / 44) * 44, bz = Math.round(camZ / 44) * 44;
+                if (bx === rockBX && bz === rockBZ) return;
+                rockBX = bx; rockBZ = bz;
+                var dummy = _covDummy || (_covDummy = new THREE.Object3D());
+                var R = 88, R2 = R * R, step = 7;
+                var i0 = Math.floor((camX - R) / step), i1 = Math.ceil((camX + R) / step);
+                var j0 = Math.floor((camZ - R) / step), j1 = Math.ceil((camZ + R) / step);
+                var n = 0;
+                for (var j = j0; j <= j1 && n < ROCK_MAX; j++) {
+                    for (var i = i0; i <= i1 && n < ROCK_MAX; i++) {
+                        var x = i * step + (noiseHash(i * 3 + 5, j * 7 + 11) - 0.5) * step * 1.4;
+                        var z = j * step + (noiseHash(i * 5 + 2, j * 2 + 3) - 0.5) * step * 1.4;
+                        var dx = x - camX, dz = z - camZ;
+                        if (dx * dx + dz * dz > R2) continue;
+                        var tt = getTerrainType(x, z);
+                        if (tt === 'water' || tt === 'asphalt') continue;
+                        var dd = 4;
+                        var hx = getTerrainHeight(x + dd, z) - getTerrainHeight(x - dd, z);
+                        var hz = getTerrainHeight(x, z + dd) - getTerrainHeight(x, z - dd);
+                        var slope = Math.sqrt(hx * hx + hz * hz) / (2 * dd);
+                        var rk = fbm(x * 0.02 + 61.3, z * 0.02 - 33.7, 2);
+                        /* 只在陡坡 / 山体 / 砾石地，且噪声成簇的地方出石头 */
+                        if (!(slope > 0.34 || tt === 'mountain' || tt === 'gravel')) continue;
+                        if (rk < 0.56) continue;
+                        var dist = Math.sqrt(dx * dx + dz * dz);
+                        var fade = 1 - smooth01((dist - R * 0.78) / (R * 0.22));
+                        if (fade <= 0.05) continue;
+                        var sc = (0.45 + noiseHash(i * 7 + 13, j * 11 + 29) * 1.9) * fade;
+                        var y = getTerrainHeight(x, z) - sc * 0.16;
+                        dummy.position.set(x, y, z);
+                        dummy.rotation.set(noiseHash(i + 3, j + 7) * 3.1,
+                                          noiseHash(i + 17, j + 23) * 6.283,
+                                          noiseHash(i + 29, j + 31) * 3.1);
+                        dummy.scale.set(sc * (0.8 + noiseHash(i + 41, j + 5) * 0.7),
+                                        sc * (0.55 + noiseHash(i + 43, j + 9) * 0.6),
+                                        sc * (0.8 + noiseHash(i + 47, j + 13) * 0.7));
+                        dummy.updateMatrix();
+                        T3.rock.setMatrixAt(n, dummy.matrix);
+                        var gk = noiseHash(i * 13 + 3, j * 17 + 7);
+                        T3.rock.setColorAt(n, _col.setRGB(0.44 + gk * 0.26, 0.41 + gk * 0.24, 0.36 + gk * 0.22));
+                        n++;
+                    }
+                }
+                rockN = n;
+                T3.rock.count = n;
+                T3.rock.instanceMatrix.needsUpdate = true;
+                if (T3.rock.instanceColor) T3.rock.instanceColor.needsUpdate = true;
+                T3.rock.visible = n > 0;
             }
 
             function updateCover(dt) {
@@ -11352,6 +11417,7 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 rebuildTerrain();
                 rebuildTrees();
                 rebuildCover();
+                rebuildRocks();
                 updateCover(dt);
                 applyLeafWind(performance.now() * 0.001);
 
