@@ -192,7 +192,7 @@
             var fogHex = '#88bbee';
             var nightGlow = 0;
             function fogT(dist) {
-                var t = (dist - VIEW_DIST * 0.15) / (VIEW_DIST * 0.42);
+                var t = (dist - VIEW_DIST * 0.36) / (VIEW_DIST * 0.62);
                 if (t < 0) t = 0;
                 if (t > 0.92) t = 0.92;
                 return t;

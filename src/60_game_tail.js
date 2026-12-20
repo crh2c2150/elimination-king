@@ -4537,6 +4537,21 @@
                 if (vbt) vbt.textContent = VIEW_NAMES[camView];
             }
 
+            /* 相机防穿模：检测点是否陷在建筑体内（按楼体朝向换算到局部坐标） */
+            function camFree(x, z, y) {
+                for (var i = 0; i < buildings.length; i++) {
+                    var b = buildings[i];
+                    var dx = x - b.x, dz = z - b.z;
+                    var rr = (b.w + b.d) * 0.6 + 1.2;
+                    if (dx * dx + dz * dz > rr * rr) continue;
+                    if (y > b.y + b.h + 1.0) continue;
+                    var er = b.rot || 0, cs = Math.cos(er), sn = Math.sin(er);
+                    var lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
+                    if (Math.abs(lx) < b.w * 0.5 + 1.1 && Math.abs(lz) < b.d * 0.5 + 1.1) return false;
+                }
+                return true;
+            }
+
             function updateCamera(dt) {
                 var kFollow = 1 - Math.exp(-7.5 * dt);
                 var kRigid = 1 - Math.exp(-16 * dt);
@@ -4551,6 +4566,17 @@
                     camY += (targetY - camY) * kFollow;
                     var camGround = groundH(camX, camZ) + 3.0;
                     if (camY < camGround) camY = camGround;
+                    /* 镜头沿视线向玩家收距，避免第三人称相机穿进楼里 */
+                    if (!camFree(camX, camZ, camY)) {
+                        var tFree = 1;
+                        for (var cf = 0; cf < 10; cf++) {
+                            tFree -= 0.1;
+                            var cfx = player.x + (camX - player.x) * tFree;
+                            var cfz = player.z + (camZ - player.z) * tFree;
+                            if (camFree(cfx, cfz, camY)) { camX = cfx; camZ = cfz; break; }
+                            if (cf === 9) { camX = player.x; camZ = player.z; }
+                        }
+                    }
                 } else if (camView === 1) {
                     var tx1 = player.x + Math.sin(player.angle) * 1.9;
                     var tz1 = player.z + Math.cos(player.angle) * 1.9;
@@ -7011,13 +7037,14 @@
                     gr.addColorStop(0.78, shadeColor(color, -22));
                     gr.addColorStop(1, shadeColor(color, -42));
                     g.fillStyle = gr; g.fillRect(0, 0, W2, H2);
+                    /* 默认不给民用车上花哨涂装：此前 hyper 默认 flame_paint（金黑虎纹），
+                       整车像坏掉的货斗；只有玩家在涂装面板里主动选择时才贴图案 */
                     var ovk = patternOverride !== undefined ? patternOverride
-                        : (config.type === 'hyper' ? 'flame_paint'
                         : (config.type === 'suv' ? 'camo_craft'
-                        : ((seed >>> 11) % 3 === 0 ? 'race_stripes' : null)));
+                        : ((seed >>> 11) % 3 === 0 ? 'race_stripes' : null));
                     var ovi = ovk ? getTexImg(ovk) : null;
                     if (ovi) {
-                        g.save(); g.globalAlpha = 0.8;
+                        g.save(); g.globalAlpha = 0.55;
                         g.drawImage(ovi, 0, 0, W2, H2);
                         g.restore();
                         if (ovk === 'flame_paint') {
@@ -7154,40 +7181,52 @@
                 mats.push(bodyMat(cfv.c, { metalness: 0.6, roughness: 0.34, envMapIntensity: 1.1 }));
                 var crv = newCanvas(); var gr2 = crv.g;
                 base(gr2);
-                gr2.fillStyle = 'rgba(255,255,255,0.10)';
-                gr2.fillRect(20, 34, 216, 30);
+                /* 尾灯总成：熏黑灯罩打底 + 双侧分段灯组 + 中央贯穿灯带 */
+                gr2.fillStyle = 'rgba(10,12,16,0.92)';
+                gr2.beginPath();
+                if (gr2.roundRect) gr2.roundRect(14, 26, 228, 42, 6); else gr2.rect(14, 26, 228, 42);
+                gr2.fill();
                 for (var ts = -1; ts <= 1; ts += 2) {
-                    var tx = 128 + ts * 74 - 34;
-                    var tg = gr2.createLinearGradient(tx, 36, tx, 62);
-                    tg.addColorStop(0, '#ff5a4a');
-                    tg.addColorStop(0.5, '#e01f12');
-                    tg.addColorStop(1, '#7a0d07');
+                    var tx = 128 + ts * 64 - 34;
+                    var tg = gr2.createLinearGradient(tx, 30, tx, 64);
+                    tg.addColorStop(0, '#ff6a52');
+                    tg.addColorStop(0.45, '#e62214');
+                    tg.addColorStop(1, '#821008');
                     gr2.fillStyle = tg;
-                    gr2.fillRect(tx, 36, 68, 26);
-                    gr2.fillStyle = 'rgba(255,255,255,0.35)';
-                    gr2.fillRect(tx + 4, 38, 60, 5);
+                    gr2.beginPath();
+                    if (gr2.roundRect) gr2.roundRect(tx, 30, 68, 34, 5); else gr2.rect(tx, 30, 68, 34);
+                    gr2.fill();
+                    gr2.fillStyle = 'rgba(255,255,255,0.30)';
+                    gr2.fillRect(tx + 3, 32, 62, 4);
+                    gr2.fillStyle = 'rgba(0,0,0,0.32)';
+                    for (var sg = 1; sg < 3; sg++) gr2.fillRect(tx + sg * 22, 34, 1.5, 27);
                 }
-                gr2.fillStyle = 'rgba(0,0,0,0.55)';
-                gr2.fillRect(30, 96, 196, 24);
+                gr2.fillStyle = 'rgba(226,34,20,0.9)';
+                gr2.fillRect(100, 40, 56, 10);
+                gr2.fillStyle = 'rgba(255,255,255,0.22)';
+                gr2.fillRect(100, 40, 56, 2);
+                gr2.fillStyle = '#e8e6da'; gr2.fillRect(96, 72, 64, 14);
+                gr2.strokeStyle = '#888'; gr2.lineWidth = 1; gr2.strokeRect(96, 72, 64, 14);
+                gr2.fillStyle = '#14161c';
+                gr2.font = '800 ' + (plateText.length > 6 ? 8 : 10) + 'px Arial';
+                gr2.textAlign = 'center'; gr2.textBaseline = 'middle';
+                gr2.fillText(plateText, 128, 79);
+                gr2.fillStyle = 'rgba(230,230,224,0.8)';
+                gr2.font = '800 11px Arial';
+                gr2.fillText(spk2 + ' ' + String(raceNum), 128, 93);
+                /* 下扩散器黑带 + 排气尾喉 */
+                gr2.fillStyle = 'rgba(0,0,0,0.6)';
+                gr2.fillRect(26, 98, 204, 24);
                 gr2.fillStyle = '#3a3f46';
                 var exN = config.exhausts || 2, exGap = 64 / Math.max(1, exN - 1 || 1);
                 var exX0 = 128 - (exN - 1) * exGap / 2;
                 for (var ei = 0; ei < exN; ei++) {
                     var ex = exX0 + ei * exGap;
-                    gr2.beginPath(); gr2.arc(ex, 112, 9, 0, Math.PI * 2); gr2.fill();
+                    gr2.beginPath(); gr2.arc(ex, 110, 9, 0, Math.PI * 2); gr2.fill();
                     gr2.fillStyle = '#0a0c0f';
-                    gr2.beginPath(); gr2.arc(ex, 112, 5, 0, Math.PI * 2); gr2.fill();
+                    gr2.beginPath(); gr2.arc(ex, 110, 5, 0, Math.PI * 2); gr2.fill();
                     gr2.fillStyle = '#3a3f46';
                 }
-                gr2.fillStyle = 'rgba(255,255,255,0.85)';
-                gr2.font = '800 13px Arial'; gr2.textAlign = 'center';
-                gr2.fillText(spk2 + ' ' + String(raceNum), 128, 88);
-                gr2.fillStyle = '#e8e6da'; gr2.fillRect(96, 70, 64, 13);
-                gr2.strokeStyle = '#888'; gr2.lineWidth = 1; gr2.strokeRect(96, 70, 64, 13);
-                gr2.fillStyle = '#14161c';
-                gr2.font = '800 ' + (plateText.length > 6 ? 8 : 10) + 'px Arial';
-                gr2.textAlign = 'center';
-                gr2.fillText(plateText, 128, 77);
                 mats.push(bodyMat(crv.c, { metalness: 0.6, roughness: 0.34, envMapIntensity: 1.1 }));
                 _carTexCache[key] = mats;
                 return mats;
@@ -7451,7 +7490,8 @@
                         { w: topW, z0: -cabL / 2 + rearInset, z1: cabL / 2 - frontInset }), cabMat);
                     cab.position.set(0, bodyTop + cabH / 2, cabZ);
                     grp.add(cab);
-                    var roofMat = carMat('roofp', function() {
+                    /* 缓存键带上颜色：否则换车/换漆后车顶、窗框仍是第一辆车的颜色 */
+                    var roofMat = carMat('roofp_' + color, function() {
                         return new THREE.MeshPhysicalMaterial({ color: color, metalness: 0.46, roughness: 0.44, envMapIntensity: 1.1, clearcoat: 0.5, clearcoatRoughness: 0.2 });
                     });
                     if (roofStyle === 'round' || roofStyle === 'smooth') {
@@ -7645,18 +7685,18 @@
                     } else {
                         for (var sw = -1; sw <= 1; sw += 2) {
                             var strut = new THREE.Mesh(carBoxGeo(), spMat);
-                            strut.scale.set(0.07, bh * 0.5, bl * 0.05);
+                            strut.scale.set(0.06, bh * 0.5, bl * 0.05);
                             strut.position.set(sw * bw * 0.36, bodyTop + bh * 0.38, -bl * 0.42);
                             grp.add(strut);
                             var ep = new THREE.Mesh(carBoxGeo(), spMat);
-                            ep.scale.set(0.05, bh * 0.24, bl * 0.16);
-                            ep.position.set(sw * bw * 0.5, bodyTop + bh * 0.56, -bl * 0.44);
+                            ep.scale.set(0.04, bh * 0.2, bl * 0.12);
+                            ep.position.set(sw * bw * 0.47, bodyTop + bh * 0.52, -bl * 0.45);
                             grp.add(ep);
                         }
                         var sp = new THREE.Mesh(carBoxGeo(), spMat);
-                        sp.scale.set(bw * 1.04, 0.07, bl * 0.13);
+                        sp.scale.set(bw * 0.94, 0.05, bl * 0.10);
                         sp.rotation.x = -0.14;
-                        sp.position.set(0, bodyTop + bh * 0.56, -bl * 0.43);
+                        sp.position.set(0, bodyTop + bh * 0.52, -bl * 0.45);
                         grp.add(sp);
                     }
                 }
@@ -8999,7 +9039,7 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                     T3.dir.shadow.bias = -0.0004;
                     if ('normalBias' in T3.dir.shadow) T3.dir.shadow.normalBias = 0.03;
                     threeScene.add(T3.dir);
-                    T3.fill = new THREE.DirectionalLight(0xffe9d2, 0.3);
+                    T3.fill = new THREE.DirectionalLight(0xffe9d2, 0.18);
                     T3.fill.position.set(-140, 90, -110);
                     threeScene.add(T3.fill);
                     threeScene.add(T3.dir.target);
@@ -9107,18 +9147,82 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         threeScene.add(T3.leaf[li]);
                     }
 
+                    /* 草叶贴图：程序化画一束成束草叶（根暗尖亮、宽窄高低各异），
+                       并手工生成 mipmap —— 每层都保底叶片最小宽度，使远距离的
+                       平均 alpha 不跌破阈值，草不会在远处整片消失 */
+                    function makeGrassBladeTex() {
+                        var S = 128;
+                        function drawBlades(size) {
+                            var c = document.createElement('canvas');
+                            c.width = c.height = size;
+                            var g = c.getContext('2d');
+                            g.clearRect(0, 0, size, size);
+                            var rnd = function (n) {
+                                var x = Math.sin((n + 1) * 127.1) * 43758.5453;
+                                return x - Math.floor(x);
+                            };
+                            var nB = 11;
+                            var bw0 = Math.max(size * 0.05, 1.4);      /* 叶基宽：小层级保底 1.4px */
+                            for (var i = 0; i < nB; i++) {
+                                var x0 = (i + 0.5) / nB * size + (rnd(i) - 0.5) * size * 0.05;
+                                var h = size * (0.52 + rnd(i + 40) * 0.45);
+                                var lean = (rnd(i + 80) - 0.5) * size * 0.30;
+                                var lum = Math.round(150 + rnd(i + 120) * 95);
+                                var lo = Math.round(lum * 0.5);
+                                g.beginPath();
+                                var steps = 6, s, t, y, cx, w;
+                                for (s = 0; s <= steps; s++) {
+                                    t = s / steps;
+                                    y = size - t * h;
+                                    cx = x0 + lean * t * t;
+                                    w = bw0 * (1 - t * 0.9) + 0.5;
+                                    if (s === 0) g.moveTo(cx - w, y); else g.lineTo(cx - w, y);
+                                }
+                                for (s = steps; s >= 0; s--) {
+                                    t = s / steps;
+                                    y = size - t * h;
+                                    cx = x0 + lean * t * t;
+                                    w = bw0 * (1 - t * 0.9) + 0.5;
+                                    g.lineTo(cx + w, y);
+                                }
+                                g.closePath();
+                                var grad = g.createLinearGradient(0, size, 0, size - h);
+                                grad.addColorStop(0, 'rgb(' + lo + ',' + lo + ',' + lo + ')');
+                                grad.addColorStop(1, 'rgb(' + lum + ',' + lum + ',' + lum + ')');
+                                g.fillStyle = grad;
+                                g.fill();
+                            }
+                            return c;
+                        }
+                        var mips = [];
+                        for (var lv2 = 0; lv2 <= 7; lv2++) mips.push(drawBlades(S >> lv2));
+                        var t = new THREE.CanvasTexture(mips[0]);
+                        t.mipmaps = mips;
+                        t.generateMipmaps = false;
+                        t.minFilter = THREE.LinearMipmapLinearFilter;
+                        t.magFilter = THREE.LinearFilter;
+                        t.anisotropy = 8;
+                        t.needsUpdate = true;
+                        return t;
+                    }
+
                     /* 地表覆盖：立体草 / 麦田（见 rebuildCover）
-                       几何是一丛 3 片交叉的弯曲叶片（非单锥）：每片叶根宽尖窄、向背侧弯垂，
-                       双面渲染保证任何朝向都有面片；根暗尖亮的纵向渐变写进顶点色 */
+                       每丛 = 4 张交叉的「叶片贴图卡片」：草叶形状由贴图给出，
+                       几何只负责空间朝向、收分与大幅弯垂；alphaTest 丢掉全透明背景；
+                       双面渲染保证任何朝向都有面片；根暗尖亮的渐变写进顶点色 */
                     (function() {
-                        var LEAF_N = 3, verts = [], norms = [], cols = [];
+                        var LEAF_N = 4, verts = [], norms = [], cols = [], uvs = [];
+                        /* 各片相对高度错开：剪影不再是整齐的圆锥 */
+                        var LEAF_H = [1, 0.66, 0.86, 0.74];
                         for (var lf = 0; lf < LEAF_N; lf++) {
-                            var rot = lf * 2.0944;                 /* 三片各差 120° */
+                            var rot = lf * 1.5708;                 /* 四片各差 90° */
                             var cs = Math.cos(rot), sn = Math.sin(rot);
-                            /* 叶片四角：底宽、顶窄且向背侧弯垂（模拟叶片自重下垂） */
+                            var lh = LEAF_H[lf];
+                            /* 卡片四角 [x, y, z, 顶点色, u, v]：底略宽于顶（收分），
+                               向背侧大幅弯垂成拱形；u/v 对应贴图四角 */
                             var quad = [
-                                [-0.78, 0, 0, 0], [0.78, 0, 0, 0],
-                                [0.11, 1, 0.34, 1], [-0.11, 1, 0.34, 1]
+                                [-1, 0, 0, 0, 0, 0], [1, 0, 0, 0, 1, 0],
+                                [0.85, lh, 1.9 * lh, 1, 1, 1], [-0.85, lh, 1.9 * lh, 1, 0, 1]
                             ];
                             var nx = sn, nz = cs;                  /* 叶面法线 = 垂直于叶平面 */
                             var order = [0, 1, 2, 0, 2, 3];
@@ -9127,18 +9231,21 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                                 var wx = q[0] * cs + q[2] * sn;
                                 var wz = -q[0] * sn + q[2] * cs;
                                 verts.push(wx, q[1], wz);
-                                norms.push(nx, 0, nz);
+                                /* 法线略向上倾：叶片侧面也能接到阳光，草丛有明暗层次而非一片平色 */
+                                norms.push(nx * 0.7, 0.58, nz * 0.7);
                                 var ct = q[3];
-                                cols.push(0.42 + 0.58 * ct, 0.46 + 0.54 * ct, 0.36 + 0.52 * ct);
+                                cols.push(0.55 + 0.45 * ct, 0.58 + 0.42 * ct, 0.5 + 0.5 * ct);
+                                uvs.push(q[4], q[5]);
                             }
                         }
                         var cg = new THREE.BufferGeometry();
                         cg.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
                         cg.setAttribute('normal', new THREE.Float32BufferAttribute(norms, 3));
                         cg.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+                        cg.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
                         T3.grass = new THREE.InstancedMesh(cg,
-                            new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true,
-                                side: THREE.DoubleSide }), COVER_MAX);
+                            new THREE.MeshLambertMaterial({ map: makeGrassBladeTex(), alphaTest: 0.5,
+                                vertexColors: true, side: THREE.DoubleSide }), COVER_MAX);
                         T3.grass.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(COVER_MAX * 3).fill(1), 3);
                         T3.grass.frustumCulled = false;
                         T3.grass.count = 0;
@@ -9441,17 +9548,13 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 c.width = 256; c.height = 128;
                 var g = c.getContext('2d');
                 paintAsphalt(g);
-                g.fillStyle = 'rgba(238,238,232,0.92)';
-                g.fillRect(0, 3, 256, 5);
-                g.fillRect(0, 120, 256, 5);
-                g.fillStyle = 'rgba(255,255,255,0.55)';
-                g.fillRect(0, 9, 256, 2);
-                g.fillRect(0, 117, 256, 2);
-                g.fillStyle = '#f2f2ec';
-                for (var d = 0; d < 2; d++) g.fillRect(d * 128 + 8, 61, 76, 6);
-                g.fillStyle = 'rgba(255,255,255,0.16)';
-                g.fillRect(0, 12, 256, 2);
-                g.fillRect(0, 114, 256, 2);
+                /* 车道线做细做旧：线宽 2px（约 0.2~0.4 m），不再是一米宽的亮白带；
+                   去掉多余的内侧细线，只保留路缘实线 + 中央虚线 */
+                g.fillStyle = 'rgba(232,232,224,0.85)';
+                g.fillRect(0, 4, 256, 2);
+                g.fillRect(0, 122, 256, 2);
+                g.fillStyle = 'rgba(236,236,228,0.88)';
+                for (var d = 0; d < 2; d++) g.fillRect(d * 128 + 10, 62, 34, 3);
                 var t = new THREE.CanvasTexture(c);
                 t.wrapS = t.wrapT = THREE.RepeatWrapping;
                 t.anisotropy = 16;
@@ -9465,12 +9568,12 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 c.width = 256; c.height = 128;
                 var g = c.getContext('2d');
                 paintAsphalt(g);
-                g.fillStyle = 'rgba(238,238,232,0.85)';
-                g.fillRect(0, 3, 256, 5);
-                g.fillRect(0, 120, 256, 5);
-                g.fillStyle = 'rgba(0,0,0,0.16)';
-                g.fillRect(0, 44, 256, 2);
-                g.fillRect(0, 84, 256, 2);
+                g.fillStyle = 'rgba(232,232,224,0.8)';
+                g.fillRect(0, 4, 256, 2);
+                g.fillRect(0, 122, 256, 2);
+                g.fillStyle = 'rgba(0,0,0,0.14)';
+                g.fillRect(0, 44, 256, 1.5);
+                g.fillRect(0, 84, 256, 1.5);
                 var t = new THREE.CanvasTexture(c);
                 t.wrapS = t.wrapT = THREE.RepeatWrapping;
                 t.anisotropy = 16;
@@ -9866,7 +9969,7 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
             /* ==================== 地表覆盖：立体草 / 麦田 ====================
                草叶与麦穗贴着地形成片生长，让地面不再是单色色块；
                靠近车轮的会伏倒并向两侧分开，离开后慢慢回弹。 */
-            var COVER_MAX = 7000;
+            var COVER_MAX = 13000;
             var ROCK_MAX = 300;
             var rockN = 0, rockBX = 1e9, rockBZ = 1e9;
             var coverN = 0, covBX = 1e9, covBZ = 1e9;
@@ -9888,7 +9991,7 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                     coverTx = new Float32Array(COVER_MAX); coverTz = new Float32Array(COVER_MAX);
                 }
                 var dummy = _covDummy || (_covDummy = new THREE.Object3D());
-                var R = 56, R2 = R * R, step = 1.10;
+                var R = 56, R2 = R * R, step = 0.78;
                 /* 城区人行道带内不长草：下面是硬化的路面，草会穿模出来 */
                 var cwStreets = null;
                 if (roadStreets && roadStreets.length) {
@@ -9946,16 +10049,16 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                             isWheat = true;                       /* 麦田：连片的平坦耕地 */
                         } else if (fbm(x * 0.03 + 5.1, z * 0.03 - 2.6, 2) > 0.63) {
                             continue;                              /* 草径：噪声高处不长草，踩出天然小路 */
-                        } else if (fbm(x * 0.115 - 8.4, z * 0.115 + 3.9, 2) < 0.44) {
+                        } else if (fbm(x * 0.115 - 8.4, z * 0.115 + 3.9, 2) < 0.38) {
                             continue;                              /* 成簇生长：留出裸土空隙，草是一丛一丛的 */
                         }
                         var dist = Math.sqrt(d2);
                         var fade = 1 - smooth01((dist - R * 0.74) / (R * 0.26));
                         if (fade <= 0.03) continue;
-                        var hgt = isWheat ? 1.00 + noiseHash(i + 31, j + 17) * 0.55
-                                          : 0.34 + noiseHash(i + 7, j + 13) * 0.46;
-                        var wid = isWheat ? 0.13 + noiseHash(i + 3, j + 5) * 0.07
-                                          : 0.085 + noiseHash(i + 11, j + 19) * 0.075;
+                        var hgt = isWheat ? 1.05 + noiseHash(i + 31, j + 17) * 0.55
+                                          : 0.30 + noiseHash(i + 7, j + 13) * 0.40;
+                        var wid = isWheat ? 0.17 + noiseHash(i + 3, j + 5) * 0.09
+                                          : 0.17 + noiseHash(i + 11, j + 19) * 0.12;
                         var y = getTerrainHeight(x, z) - 0.06;
                         var rot = noiseHash(i * 13 + 2, j * 17 + 8) * 6.283;
                         /* 轻微歪斜：让草丛看起来自然生长，而不是整齐的锥体 */
@@ -9971,10 +10074,14 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         dummy.updateMatrix();
                         T3.grass.setMatrixAt(n, dummy.matrix);
                         var gk = noiseHash(i * 7 + 41, j * 11 + 23);
+                        var yk = noiseHash(i * 13 + 71, j * 5 + 29);   /* 部分草偏黄绿，色相有变化 */
                         if (isWheat) {
-                            T3.grass.setColorAt(n, _col.setRGB(0.95 - gk * 0.16, 0.79 - gk * 0.15, 0.30 - gk * 0.10));
+                            /* 贴图是灰度草叶：实例色负责把草染成麦金 */
+                            T3.grass.setColorAt(n, _col.setRGB(1.15 - gk * 0.16, 0.98 - gk * 0.14, 0.40 - gk * 0.10));
                         } else {
-                            T3.grass.setColorAt(n, _col.setRGB(0.17 + gk * 0.16, 0.46 + gk * 0.30, 0.11 + gk * 0.13));
+                            T3.grass.setColorAt(n, _col.setRGB(0.34 + gk * 0.14 + yk * 0.16,
+                                                               0.72 + gk * 0.26 - yk * 0.10,
+                                                               0.26 + gk * 0.12 - yk * 0.08));
                         }
                         n++;
                     }
@@ -10127,7 +10234,7 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                             dummy.updateMatrix();
                             T3.walk.setMatrixAt(nW, dummy.matrix);
                             var wk = noiseHash(k * 7 + (side > 0 ? 3 : 19), si * 13 + 5);
-                            T3.walk.setColorAt(nW, _col.setRGB(0.46 + wk * 0.13, 0.45 + wk * 0.13, 0.42 + wk * 0.12));
+                            T3.walk.setColorAt(nW, _col.setRGB(0.40 + wk * 0.12, 0.39 + wk * 0.12, 0.37 + wk * 0.11));
                             nW++;
                         }
                         /* 路灯：约每 63m 一根，两侧交替，灯头挑向路心 */
@@ -10305,16 +10412,18 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 threeCamera.updateMatrixWorld();
 
                 var si = colors.sunIntensity;
-                T3.amb.intensity = 0.22 + 0.26 * si;
-                T3.hemi.intensity = 0.30 + 0.38 * si;
-                T3.dir.intensity = 0.45 + 1.10 * si;
+                /* 光照总量压到真实曝光范围：此前白天三灯叠加超过 2.5 倍，
+                   地表/车漆/墙面全部过曝成苍白白色，细节被冲掉 */
+                T3.amb.intensity = 0.17 + 0.19 * si;
+                T3.hemi.intensity = 0.24 + 0.28 * si;
+                T3.dir.intensity = 0.34 + 0.66 * si;
                 T3.dir.color.set(colors.sunColor);
                 T3.dir.position.set(camX + sunDir.x * 400, camY + sunDir.y * 400 + 120, camZ + sunDir.z * 400);
                 T3.dir.target.position.set(camX, 0, camZ);
                 T3.dir.target.updateMatrixWorld();
                 var fc = parseRGB(colors.skyBot);
                 threeScene.fog.color.setRGB(fc[0] / 255, fc[1] / 255, fc[2] / 255);
-                threeScene.fog.near = Math.max(150, Math.min(240, VIEW_DIST * 0.22));
+                threeScene.fog.near = Math.max(240, Math.min(430, VIEW_DIST * 0.36));
                 threeScene.fog.far = VIEW_DIST * 0.98;
 
                 T3.skyTick++;

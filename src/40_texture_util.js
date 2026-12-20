@@ -110,9 +110,9 @@
                     return a > 1 ? a : 128;
                 } catch (e) { return 128; }
             }
-            function makePhotoTex(key, targetLum, rep, gray, res) {
+            function makePhotoTex(key, targetLum, rep, gray, res, ct) {
                 var R = res || 512;
-                var ck = key + '|' + targetLum + '|' + (rep ? rep[0] + 'x' + rep[1] : '') + '|' + (gray ? 1 : 0) + '|' + R;
+                var ck = key + '|' + targetLum + '|' + (rep ? rep[0] + 'x' + rep[1] : '') + '|' + (gray ? 1 : 0) + '|' + R + '|' + (ct || '');
                 var hit = PHOTO_TEX_CACHE[ck];
                 if (hit) return hit;
                 var img = getTexImg(key);
@@ -125,7 +125,7 @@
                     g.drawImage(img, 0, 0, R, R);
                     var id = g.getImageData(0, 0, R, R), d = id.data;
                     var avg = estimateLuminance(img);
-                    var CT = 1.55;
+                    var CT = ct || 1.55;
                     for (var j = 0; j < d.length; j += 4) {
                         var r = targetLum + (d[j] - avg) * CT, gg = targetLum + (d[j + 1] - avg) * CT, bb = targetLum + (d[j + 2] - avg) * CT;
                         if (gray) { var lum = r * 0.3 + gg * 0.59 + bb * 0.11; r = gg = bb = lum; }
@@ -142,7 +142,10 @@
             function refreshPhotoMeshTextures() {
                 if (typeof THREE === 'undefined' || typeof T3 === 'undefined' || !T3) return;
                 try {
-                    var gt2 = makePhotoTex('gravel', 228, [T3_SEG, T3_SEG], true);
+                    /* 地表灰度照片：压低亮度与高光对比 —— 之前 228/1.55 把砾石照片的
+                       亮石子放大成大片白斑，地表显得苍白脏花；
+                       现在整体更暗更沉，石子只留轻微颗粒 */
+                    var gt2 = makePhotoTex('gravel', 178, [T3_SEG, T3_SEG], true, 0, 0.82);
                     if (gt2 && T3.terrain) { T3.terrain.material.map = gt2; T3.terrain.material.needsUpdate = true; }
                     var bt2 = makePhotoTex('bark', 214, [1, 2]);
                     if (bt2 && T3.trunk) { T3.trunk.material.map = bt2; T3.trunk.material.needsUpdate = true; }
