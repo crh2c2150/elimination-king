@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>极限竞速 地平线六 · 淘汰之王</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%23ff7a3c'/><text x='8' y='12' font-size='11' text-anchor='middle' fill='%23fff' font-family='sans-serif' font-weight='bold'>🏁</text></svg>">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
         html, body {
@@ -25,8 +26,8 @@
                 radial-gradient(ellipse at 50% 45%, rgba(255,60,130,0.16) 0%, transparent 65%);
             display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
             color: #fff; transition: opacity 0.8s;
-            overflow-x: hidden; overflow-y: auto;
-            -webkit-overflow-scrolling: touch;
+            /* 主页不可下划：锁死滚动，避免误触下拉刷新打断加载 */
+            overflow-x: hidden; overflow-y: hidden;
             padding-top: max(34px, env(safe-area-inset-top, 34px));
             padding-bottom: max(26px, calc(env(safe-area-inset-bottom, 0px) + 20px));
             scrollbar-width: none;

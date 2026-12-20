@@ -45,10 +45,32 @@
                 ensureAudioB64();
                 var url = BGM_B64[key];
                 if (!url) { bgmKey = null; return; }
-                fetch(url).then(function (r) { return r.arrayBuffer(); })
+                fhFetchBuf(url)
                     .then(function (ab) { return actx.decodeAudioData(ab); })
                     .then(function (buf) { bgmCache[key] = buf; if (bgmKey === key) begin(buf); })
                     .catch(function () { if (bgmKey === key) bgmKey = null; });
+            }
+            /* 取二进制：fetch 优先，老浏览器（无 fetch）回落 XHR，保证音效在所有浏览器可用 */
+            function fhFetchBuf(url) {
+                if (typeof fetch === 'function') {
+                    return fetch(url).then(function (r) {
+                        if (!r.ok) throw new Error('http ' + r.status);
+                        return r.arrayBuffer();
+                    });
+                }
+                return new Promise(function (res, rej) {
+                    try {
+                        var x = new XMLHttpRequest();
+                        x.open('GET', url, true);
+                        x.responseType = 'arraybuffer';
+                        x.onload = function () {
+                            if (x.status >= 200 && x.status < 300) res(x.response);
+                            else rej(new Error('http ' + x.status));
+                        };
+                        x.onerror = function () { rej(new Error('xhr fail')); };
+                        x.send();
+                    } catch (e) { rej(e); }
+                });
             }
             function playSfx(key, vol) {
                 if (!soundOn || !audioInit || !actx || !masterG) return;
@@ -67,7 +89,7 @@
                     if (sfxCache[key]) { fire(sfxCache[key]); return; }
                     if (sfxPending[key]) return;
                     sfxPending[key] = true;
-                    fetch(url).then(function (r) { return r.arrayBuffer(); })
+                    fhFetchBuf(url)
                         .then(function (ab) { return actx.decodeAudioData(ab); })
                         .then(function (buf) { sfxCache[key] = buf; sfxPending[key] = false; })
                         .catch(function () { sfxPending[key] = false; });

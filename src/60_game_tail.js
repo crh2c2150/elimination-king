@@ -36,11 +36,144 @@
                     for (var i = 0; i < n; i++) u[i] = bin.charCodeAt(i);
                     return u;
                 }
+                /* 纯 JS gzip 解压：老浏览器没有 DecompressionStream / Blob.stream 时的降级路径，
+                   覆盖 Chrome<80、Firefox<113、Safari<16.4 等，保证所有浏览器都能进游戏 */
+                function w15gunzipJS(u) {
+                    if (u[0] !== 0x1f || u[1] !== 0x8b) return null;
+                    var p = 10, flg = u[3];
+                    if (flg & 4) p += 2 + (u[p] | (u[p + 1] << 8));
+                    if (flg & 8) { while (p < u.length && u[p]) p++; p++; }
+                    if (flg & 16) { while (p < u.length && u[p]) p++; p++; }
+                    if (flg & 2) p += 2;
+                    var isize = (u[u.length - 4] | (u[u.length - 3] << 8) |
+                                 (u[u.length - 2] << 16) | (u[u.length - 1] << 24)) >>> 0;
+                    var out = new Uint8Array(isize || 65536), op = 0;
+                    var bp = p, bb = 0, bc = 0;
+                    function bits(n) {
+                        while (bc < n) { bb |= u[bp++] << bc; bc += 8; }
+                        var v = bb & ((1 << n) - 1);
+                        bb >>>= n; bc -= n;
+                        return v;
+                    }
+                    function grow(need) {
+                        if (op + need <= out.length) return;
+                        var cap = out.length;
+                        while (cap < op + need) cap *= 2;
+                        var b = new Uint8Array(cap);
+                        b.set(out.subarray(0, op));
+                        out = b;
+                    }
+                    var LBASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+                    var LEXT  = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+                    var DBASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+                    var DEXT  = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+                    var CLORD = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+                    var fixedLit = null, fixedDist = null;
+                    function buildHuff(lengths, off, n) {
+                        var count = new Int32Array(16), i;
+                        for (i = 0; i < n; i++) count[lengths[off + i]]++;
+                        count[0] = 0;
+                        var offs = new Int32Array(16), total = 0;
+                        for (i = 1; i < 16; i++) { offs[i] = total; total += count[i]; }
+                        var sym = new Int32Array(total);
+                        for (i = 0; i < n; i++) {
+                            var l = lengths[off + i];
+                            if (l) sym[offs[l]++] = i;
+                        }
+                        return { c: count, s: sym };
+                    }
+                    function dec(h) {
+                        var code = 0, first = 0, index = 0;
+                        for (var len = 1; len < 16; len++) {
+                            code |= bits(1);
+                            var cnt = h.c[len];
+                            if (code - first < cnt) return h.s[index + (code - first)];
+                            index += cnt;
+                            first = (first + cnt) << 1;
+                            code <<= 1;
+                        }
+                        return -1;
+                    }
+                    function getFixed() {
+                        if (fixedLit) return;
+                        var lens = new Uint8Array(320), i;
+                        for (i = 0; i < 144; i++) lens[i] = 8;
+                        for (; i < 256; i++) lens[i] = 9;
+                        for (; i < 280; i++) lens[i] = 7;
+                        for (; i < 320; i++) lens[i] = 8;
+                        fixedLit = buildHuff(lens, 0, 288);
+                        var dl = new Uint8Array(32);
+                        for (i = 0; i < 32; i++) dl[i] = 5;
+                        fixedDist = buildHuff(dl, 0, 32);
+                    }
+                    var fin;
+                    do {
+                        fin = bits(1);
+                        var type = bits(2);
+                        if (type === 0) {
+                            var dd = bc & 7;
+                            bb >>>= dd; bc -= dd;
+                            bp -= bc >> 3; bb = 0; bc = 0;
+                            var slen = u[bp] | (u[bp + 1] << 8);
+                            bp += 4;
+                            grow(slen);
+                            out.set(u.subarray(bp, bp + slen), op);
+                            op += slen; bp += slen;
+                        } else {
+                            var lit, dist;
+                            if (type === 1) { getFixed(); lit = fixedLit; dist = fixedDist; }
+                            else if (type === 2) {
+                                var hlit = bits(5) + 257, hdist = bits(5) + 1, hclen = bits(4) + 4;
+                                var cl = new Uint8Array(19), i2;
+                                for (i2 = 0; i2 < hclen; i2++) cl[CLORD[i2]] = bits(3);
+                                var clh = buildHuff(cl, 0, 19);
+                                var lens = new Uint8Array(hlit + hdist), nn = 0;
+                                while (nn < lens.length) {
+                                    var s = dec(clh);
+                                    if (s < 16) lens[nn++] = s;
+                                    else if (s === 16) { var r = 3 + bits(2), pr = nn ? lens[nn - 1] : 0; while (r-- && nn < lens.length) lens[nn++] = pr; }
+                                    else if (s === 17) { var r2 = 3 + bits(3); while (r2-- && nn < lens.length) lens[nn++] = 0; }
+                                    else { var r3 = 11 + bits(7); while (r3-- && nn < lens.length) lens[nn++] = 0; }
+                                }
+                                lit = buildHuff(lens, 0, hlit);
+                                dist = buildHuff(lens, hlit, hdist);
+                            } else return null;
+                            for (;;) {
+                                var sym = dec(lit);
+                                if (sym < 0) return null;
+                                if (sym < 256) { grow(1); out[op++] = sym; }
+                                else if (sym === 256) break;
+                                else {
+                                    sym -= 257;
+                                    if (sym >= LBASE.length) return null;
+                                    var len = LBASE[sym] + bits(LEXT[sym]);
+                                    var ds = dec(dist);
+                                    if (ds < 0 || ds >= DBASE.length) return null;
+                                    var distv = DBASE[ds] + bits(DEXT[ds]);
+                                    if (distv > op) return null;
+                                    grow(len);
+                                    var src = op - distv;
+                                    while (len--) out[op++] = out[src++];
+                                }
+                            }
+                        }
+                    } while (!fin);
+                    return out.subarray(0, op);
+                }
                 function w15unzip(u) {
-                    return new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer().then(function(ab) { return new Uint8Array(ab); });
+                    /* 原生解压优先（快），不可用或失败时回落到纯 JS 解压 */
+                    var hasNative = typeof DecompressionStream !== 'undefined' && typeof Response !== 'undefined' &&
+                                    typeof Blob !== 'undefined' && Blob.prototype && Blob.prototype.stream;
+                    if (hasNative) {
+                        try {
+                            return new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer().then(
+                                function(ab) { return new Uint8Array(ab); },
+                                function() { return w15gunzipJS(u); });
+                        } catch (e) { /* 继续走 JS 降级 */ }
+                    }
+                    return Promise.resolve().then(function() { return w15gunzipJS(u); });
                 }
                 var W15_READY = Promise.resolve().then(function() {
-                    if (typeof DecompressionStream === 'undefined') throw 0;
                     var jobs = [
                         ['H', W15_H, Uint16Array, 2], ['T', W15_T, Uint8Array, 1],
                         ['R', W15_R, Uint16Array, 2], ['M', W15_M, Uint8Array, 1], ['K', W15_K, Uint8Array, 1],
@@ -8974,20 +9107,38 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         threeScene.add(T3.leaf[li]);
                     }
 
-                    /* 地表覆盖：立体草 / 麦田（见 rebuildCover） */
+                    /* 地表覆盖：立体草 / 麦田（见 rebuildCover）
+                       几何是一丛 3 片交叉的弯曲叶片（非单锥）：每片叶根宽尖窄、向背侧弯垂，
+                       双面渲染保证任何朝向都有面片；根暗尖亮的纵向渐变写进顶点色 */
                     (function() {
-                        var cg = new THREE.ConeGeometry(0.5, 1, 3, 1, true);
-                        cg.translate(0, 0.5, 0);
-                        var cp = cg.attributes.position, cc = new Float32Array(cp.count * 3);
-                        for (var ci = 0; ci < cp.count; ci++) {
-                            var ct = cp.getY(ci); /* 根部暗、尖端亮的纵向渐变 */
-                            cc[ci * 3] = 0.42 + 0.58 * ct;
-                            cc[ci * 3 + 1] = 0.46 + 0.54 * ct;
-                            cc[ci * 3 + 2] = 0.36 + 0.52 * ct;
+                        var LEAF_N = 3, verts = [], norms = [], cols = [];
+                        for (var lf = 0; lf < LEAF_N; lf++) {
+                            var rot = lf * 2.0944;                 /* 三片各差 120° */
+                            var cs = Math.cos(rot), sn = Math.sin(rot);
+                            /* 叶片四角：底宽、顶窄且向背侧弯垂（模拟叶片自重下垂） */
+                            var quad = [
+                                [-0.78, 0, 0, 0], [0.78, 0, 0, 0],
+                                [0.11, 1, 0.34, 1], [-0.11, 1, 0.34, 1]
+                            ];
+                            var nx = sn, nz = cs;                  /* 叶面法线 = 垂直于叶平面 */
+                            var order = [0, 1, 2, 0, 2, 3];
+                            for (var oi = 0; oi < 6; oi++) {
+                                var q = quad[order[oi]];
+                                var wx = q[0] * cs + q[2] * sn;
+                                var wz = -q[0] * sn + q[2] * cs;
+                                verts.push(wx, q[1], wz);
+                                norms.push(nx, 0, nz);
+                                var ct = q[3];
+                                cols.push(0.42 + 0.58 * ct, 0.46 + 0.54 * ct, 0.36 + 0.52 * ct);
+                            }
                         }
-                        cg.setAttribute('color', new THREE.BufferAttribute(cc, 3));
+                        var cg = new THREE.BufferGeometry();
+                        cg.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+                        cg.setAttribute('normal', new THREE.Float32BufferAttribute(norms, 3));
+                        cg.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
                         T3.grass = new THREE.InstancedMesh(cg,
-                            new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }), COVER_MAX);
+                            new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true,
+                                side: THREE.DoubleSide }), COVER_MAX);
                         T3.grass.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(COVER_MAX * 3).fill(1), 3);
                         T3.grass.frustumCulled = false;
                         T3.grass.count = 0;
@@ -10371,8 +10522,23 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                             var go = function() {
                                 if (!texBuilt) { texBuilt = true; buildTerrainTextures(); loadRealTerrainTextures(); preloadPhotoTextures(); }
                             };
-                            /* 分包构建时贴图是独立文件、异步到达，必须等它就绪再建纹理 */
-                            if (window.__TEX_READY) return window.__TEX_READY.then(go);
+                            /* 分包构建时贴图是独立文件、异步到达，必须等它就绪再建纹理。
+                               贴图包是最大的分包，等待期间显示真实字节进度而不是干等 */
+                            if (window.__TEX_READY) {
+                                var pv = null;
+                                if (window.__fhBytes && fhLoadEl) {
+                                    pv = setInterval(function() {
+                                        try {
+                                            var b = window.__fhBytes();
+                                            fhLoadEl.textContent = '正在加载游戏资源… 贴图素材 ' +
+                                                (b[0] / 1048576).toFixed(1) + ' / ' + (b[1] / 1048576).toFixed(1) +
+                                                ' MB （' + Math.min(100, Math.round(b[0] * 100 / b[1])) + '%）';
+                                        } catch (e) {}
+                                    }, 300);
+                                }
+                                var done = function() { if (pv) clearInterval(pv); go(); };
+                                return window.__TEX_READY.then(done, done);
+                            }
                             go();
                         }],
                         ['种植植被', generateTrees],

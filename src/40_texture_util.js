@@ -1,6 +1,6 @@
 
                 /* 分包构建里贴图是独立文件、可能还没到：typeof 判空后跳过，
-                   真正的合并由 data/textures.js 末尾那条幂等语句完成 */
+                   真正的合并由 data/tex6.js 末尾那条幂等语句完成 */
                 if (typeof TEX_B64 !== 'undefined' && typeof TEX_B64_EXTRA3 !== 'undefined')
                     for (var _te3 in TEX_B64_EXTRA3) TEX_B64[_te3] = TEX_B64_EXTRA3[_te3];
 

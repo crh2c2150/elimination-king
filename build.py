@@ -8,7 +8,7 @@ import os
 import re
 import sys
 
-EXPECT_MD5 = "6c61896b4d041a7299fd434b81dae159"
+EXPECT_MD5 = "07e2cc079d8959b02e849e79f8686b32"
 OUT = "淘汰之王.html"
 
 # 音频分片不进主脚本：改以 <script type="text/plain"> 原文存放，
@@ -158,10 +158,23 @@ WEB_SCRIPTS = [
     # (输出路径, 分片, 剥离开头 <script>, 剥离结尾 </script>, 进度条文案)
     ("js/peerjs.js", ["src/10_peerjs.js"], True, True, "对战模块"),
     ("js/three.js", ["src/20_three.min.js"], True, True, "3D 引擎"),
-    ("data/terrain.js", TERRAIN_SEGMENTS, False, False, "地形数据"),
+    # 地形/贴图拆成单分片文件：浏览器并行下载，进度条每完成一个文件就能前进一格，
+    # 避免卡在一个 10MB 大文件上长时间不动
+    ("data/t1.js", [TERRAIN_SEGMENTS[0]], False, False, "地形·高度"),
+    ("data/t2.js", [TERRAIN_SEGMENTS[1]], False, False, "地形·地表"),
+    ("data/t3.js", [TERRAIN_SEGMENTS[2]], False, False, "地形·道路"),
+    ("data/t4.js", [TERRAIN_SEGMENTS[3]], False, False, "地形·水系"),
+    ("data/t5.js", [TERRAIN_SEGMENTS[4]], False, False, "地形·群系"),
+    ("data/t6.js", [TERRAIN_SEGMENTS[5]], False, False, "地形·精细"),
     ("js/game.js", GAME_SEGMENTS, True, True, "游戏逻辑"),
-    ("data/textures.js", TEXTURE_SEGMENTS, False, False, "贴图素材"),
+    ("data/tex1.js", [TEXTURE_SEGMENTS[0]], False, False, "贴图·地表"),
+    ("data/tex2.js", [TEXTURE_SEGMENTS[1]], False, False, "贴图·车漆"),
+    ("data/tex3.js", [TEXTURE_SEGMENTS[2]], False, False, "贴图·建筑"),
+    ("data/tex4.js", [TEXTURE_SEGMENTS[3]], False, False, "贴图·物件"),
+    ("data/tex5.js", [TEXTURE_SEGMENTS[4]], False, False, "贴图·植被"),
+    ("data/tex6.js", [TEXTURE_SEGMENTS[5]], False, False, "贴图·细节"),
 ]
+TEX_LAST = "data/tex6.js"
 
 # EXTRA3 合并原本写在 40_texture_util.js 顶部；分包构建里贴图文件最后才到，
 # 因此把同一条合并语句也放进贴图包末尾（重复执行是幂等的）。
@@ -169,21 +182,53 @@ TEX_MERGE_EXTRA3 = b"for (var _te3 in TEX_B64_EXTRA3) TEX_B64[_te3] = TEX_B64_EX
 
 PROGRESS_JS = """<script>
 (function () {
-    var TOTAL = __FH_TOTAL__, LABEL = __FH_LABEL__;
+    var TOTAL = __FH_TOTAL__;
     var el = document.getElementById('fh-load');
     if (!el || !TOTAL) return;
-    var timer = setInterval(function () {
+    /* \u5b57\u8282\u8fdb\u5ea6\u4ee5\u5404 script \u6807\u7b7e\u7684 onload/error \u7d2f\u52a0\u4e3a\u51c6\uff1a
+       file:// \u534a\u4e0b\u6587\u4e0e\u8001\u6d4f\u89c8\u5668\u4e0b performance \u8d44\u6e90\u7edf\u8ba1\u4e3a 0\uff0c
+       \u82e5\u53ea\u4f9d\u8d56\u5b83\u8fdb\u5ea6\u6c38\u8fdc\u505c\u5728 0% */
+    var loaded = 0;
+    var tags = document.getElementsByTagName('script');
+    for (var i = 0; i < tags.length; i++) {
+        (function (t) {
+            var sz = parseInt(t.getAttribute('data-size'), 10) || 0;
+            if (!sz || t._fhHooked) return;
+            t._fhHooked = 1;
+            var mark = function () { if (!t._fhDone) { t._fhDone = 1; loaded += sz; } };
+            if (t.addEventListener) {
+                t.addEventListener('load', mark, false);
+                t.addEventListener('error', mark, false);
+            } else {
+                t.attachEvent('onload', mark);
+                t.attachEvent('onerror', mark);
+            }
+        })(tags[i]);
+    }
+    function perfBytes() {
         try {
-            if (el.classList.contains('done')) { clearInterval(timer); return; }
-            if (el.textContent.indexOf('\u6b63\u5728\u52a0\u8f7d') !== 0) { clearInterval(timer); return; }
+            if (!window.performance || !performance.getEntriesByType) return 0;
             var sum = 0, ents = performance.getEntriesByType('resource');
             for (var i = 0; i < ents.length; i++) {
                 var e = ents[i];
                 if (e.initiatorType === 'script') sum += e.encodedBodySize || 0;
             }
-            var nav = performance.getEntriesByType('navigation');
-            if (nav[0]) sum += nav[0].encodedBodySize || 0;
-            var pct = Math.min(100, Math.round(sum * 100 / TOTAL));
+            return sum;
+        } catch (e) { return 0; }
+    }
+    /* 供游戏启动步骤在等待分包资源时复用同一套字节进度 */
+    window.__fhBytes = function () {
+        var sum = Math.max(loaded, perfBytes());
+        if (sum > TOTAL) sum = TOTAL;
+        return [sum, TOTAL];
+    };
+    var timer = setInterval(function () {
+        try {
+            if (el.classList.contains('done')) { clearInterval(timer); return; }
+            if (el.textContent.indexOf('\u6b63\u5728\u52a0\u8f7d') !== 0) { clearInterval(timer); return; }
+            var sum = Math.max(loaded, perfBytes());
+            if (sum > TOTAL) sum = TOTAL;
+            var pct = Math.round(sum * 100 / TOTAL);
             el.textContent = '\u6b63\u5728\u52a0\u8f7d\u6e38\u620f\u8d44\u6e90\u2026 ' +
                 (sum / 1048576).toFixed(1) + ' / ' + (TOTAL / 1048576).toFixed(1) + ' MB \uff08' + pct + '%\uff09';
         } catch (e) { clearInterval(timer); }
@@ -216,7 +261,7 @@ def build_web():
             buf.append(data)
             if not data.endswith(b"\n"):
                 buf.append(b"\n")
-        if out_rel == "data/textures.js":
+        if out_rel == TEX_LAST:
             buf.append(TEX_MERGE_EXTRA3)
         blob = b"".join(buf)
         out_path = os.path.join(web, out_rel.replace("/", os.sep))
@@ -238,16 +283,17 @@ def build_web():
     # 贴图是独立分包、最后才执行：先立一个 Promise，游戏启动步骤据此等待贴图就绪
     tags.append('<script>window.__TEX_READY=new Promise(function(r){window.__TEX_OK=r;});</script>')
     for i, (out_rel, _s, _a, _b, label) in enumerate(WEB_SCRIPTS):
-        if out_rel == "data/textures.js":
-            tags.append('<script defer src="%s" data-fh="%s" onload="window.__TEX_OK&&window.__TEX_OK()" '
-                        'onerror="window.__TEX_OK&&window.__TEX_OK()"></script>' % (out_rel, label))
+        sz = sizes.get(out_rel, 0)
+        if out_rel == TEX_LAST:
+            # 最后一个贴图分包到达即视为贴图就绪（defer 按序执行，前面的必然已完成）
+            tags.append('<script defer src="%s" data-fh="%s" data-size="%d" onload="window.__TEX_OK&&window.__TEX_OK()" '
+                        'onerror="window.__TEX_OK&&window.__TEX_OK()"></script>' % (out_rel, label, sz))
         else:
-            tags.append('<script defer src="%s" data-fh="%s"></script>' % (out_rel, label))
-    tags.append('<script defer src="audio.js" data-fh="%s"></script>' % labels[-1])
+            tags.append('<script defer src="%s" data-fh="%s" data-size="%d"></script>' % (out_rel, label, sz))
+    tags.append('<script defer src="audio.js" data-fh="%s" data-size="%d"></script>' % (labels[-1], sizes.get("audio.js", 0)))
 
-    total = len(head) + sum(sizes.values())
-    prog = PROGRESS_JS.replace("__FH_LABEL__", json.dumps(labels, ensure_ascii=False)) \
-                      .replace("__FH_TOTAL__", str(total))
+    total = sum(sizes.values())
+    prog = PROGRESS_JS.replace("__FH_TOTAL__", str(total))
     index = head + ("\n".join(tags) + "\n").encode("utf-8") + prog.encode("utf-8") + b"</body>\n</html>\n"
     with open(os.path.join(web, "index.html"), "wb") as f:
         f.write(index)

@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>极限竞速 地平线六 · 淘汰之王</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%23ff7a3c'/><text x='8' y='12' font-size='11' text-anchor='middle' fill='%23fff' font-family='sans-serif' font-weight='bold'>🏁</text></svg>">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
         html, body {
@@ -25,8 +26,8 @@
                 radial-gradient(ellipse at 50% 45%, rgba(255,60,130,0.16) 0%, transparent 65%);
             display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
             color: #fff; transition: opacity 0.8s;
-            overflow-x: hidden; overflow-y: auto;
-            -webkit-overflow-scrolling: touch;
+            /* 主页不可下划：锁死滚动，避免误触下拉刷新打断加载 */
+            overflow-x: hidden; overflow-y: hidden;
             padding-top: max(34px, env(safe-area-inset-top, 34px));
             padding-bottom: max(26px, calc(env(safe-area-inset-bottom, 0px) + 20px));
             scrollbar-width: none;
@@ -1719,29 +1720,71 @@
     </div>
 
     <script>window.__TEX_READY=new Promise(function(r){window.__TEX_OK=r;});</script>
-<script defer src="js/peerjs.js" data-fh="对战模块"></script>
-<script defer src="js/three.js" data-fh="3D 引擎"></script>
-<script defer src="data/terrain.js" data-fh="地形数据"></script>
-<script defer src="js/game.js" data-fh="游戏逻辑"></script>
-<script defer src="data/textures.js" data-fh="贴图素材" onload="window.__TEX_OK&&window.__TEX_OK()" onerror="window.__TEX_OK&&window.__TEX_OK()"></script>
-<script defer src="audio.js" data-fh="音频索引"></script>
+<script defer src="js/peerjs.js" data-fh="对战模块" data-size="92834"></script>
+<script defer src="js/three.js" data-fh="3D 引擎" data-size="603355"></script>
+<script defer src="data/t1.js" data-fh="地形·高度" data-size="1327968"></script>
+<script defer src="data/t2.js" data-fh="地形·地表" data-size="33501"></script>
+<script defer src="data/t3.js" data-fh="地形·道路" data-size="300525"></script>
+<script defer src="data/t4.js" data-fh="地形·水系" data-size="73437"></script>
+<script defer src="data/t5.js" data-fh="地形·群系" data-size="28409"></script>
+<script defer src="data/t6.js" data-fh="地形·精细" data-size="2638107"></script>
+<script defer src="js/game.js" data-fh="游戏逻辑" data-size="668191"></script>
+<script defer src="data/tex1.js" data-fh="贴图·地表" data-size="5759105"></script>
+<script defer src="data/tex2.js" data-fh="贴图·车漆" data-size="1434479"></script>
+<script defer src="data/tex3.js" data-fh="贴图·建筑" data-size="893943"></script>
+<script defer src="data/tex4.js" data-fh="贴图·物件" data-size="1925064"></script>
+<script defer src="data/tex5.js" data-fh="贴图·植被" data-size="679594"></script>
+<script defer src="data/tex6.js" data-fh="贴图·细节" data-size="271930" onload="window.__TEX_OK&&window.__TEX_OK()" onerror="window.__TEX_OK&&window.__TEX_OK()"></script>
+<script defer src="audio.js" data-fh="音频索引" data-size="2858"></script>
 <script>
 (function () {
-    var TOTAL = 16819091, LABEL = ["对战模块", "3D 引擎", "地形数据", "游戏逻辑", "贴图素材", "音频索引"];
+    var TOTAL = 16733300;
     var el = document.getElementById('fh-load');
     if (!el || !TOTAL) return;
-    var timer = setInterval(function () {
+    /* 字节进度以各 script 标签的 onload/error 累加为准：
+       file:// 半下文与老浏览器下 performance 资源统计为 0，
+       若只依赖它进度永远停在 0% */
+    var loaded = 0;
+    var tags = document.getElementsByTagName('script');
+    for (var i = 0; i < tags.length; i++) {
+        (function (t) {
+            var sz = parseInt(t.getAttribute('data-size'), 10) || 0;
+            if (!sz || t._fhHooked) return;
+            t._fhHooked = 1;
+            var mark = function () { if (!t._fhDone) { t._fhDone = 1; loaded += sz; } };
+            if (t.addEventListener) {
+                t.addEventListener('load', mark, false);
+                t.addEventListener('error', mark, false);
+            } else {
+                t.attachEvent('onload', mark);
+                t.attachEvent('onerror', mark);
+            }
+        })(tags[i]);
+    }
+    function perfBytes() {
         try {
-            if (el.classList.contains('done')) { clearInterval(timer); return; }
-            if (el.textContent.indexOf('正在加载') !== 0) { clearInterval(timer); return; }
+            if (!window.performance || !performance.getEntriesByType) return 0;
             var sum = 0, ents = performance.getEntriesByType('resource');
             for (var i = 0; i < ents.length; i++) {
                 var e = ents[i];
                 if (e.initiatorType === 'script') sum += e.encodedBodySize || 0;
             }
-            var nav = performance.getEntriesByType('navigation');
-            if (nav[0]) sum += nav[0].encodedBodySize || 0;
-            var pct = Math.min(100, Math.round(sum * 100 / TOTAL));
+            return sum;
+        } catch (e) { return 0; }
+    }
+    /* 供游戏启动步骤在等待分包资源时复用同一套字节进度 */
+    window.__fhBytes = function () {
+        var sum = Math.max(loaded, perfBytes());
+        if (sum > TOTAL) sum = TOTAL;
+        return [sum, TOTAL];
+    };
+    var timer = setInterval(function () {
+        try {
+            if (el.classList.contains('done')) { clearInterval(timer); return; }
+            if (el.textContent.indexOf('正在加载') !== 0) { clearInterval(timer); return; }
+            var sum = Math.max(loaded, perfBytes());
+            if (sum > TOTAL) sum = TOTAL;
+            var pct = Math.round(sum * 100 / TOTAL);
             el.textContent = '正在加载游戏资源… ' +
                 (sum / 1048576).toFixed(1) + ' / ' + (TOTAL / 1048576).toFixed(1) + ' MB （' + pct + '%）';
         } catch (e) { clearInterval(timer); }

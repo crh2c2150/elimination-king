@@ -15,8 +15,8 @@ web/
 ├── js/peerjs.js      WebRTC 对等连接
 ├── js/three.js       three.js 渲染引擎
 ├── js/game.js        全部游戏逻辑
-├── data/terrain.js   地形高度 / 地表 / 河流 / 道路（gzip）
-├── data/textures.js  车辆与地表贴图
+├── data/t1.js ~ t6.js   地形高度 / 地表 / 河流 / 道路 / 群系 / 精细（gzip，逐片下载）
+├── data/tex1.js ~ tex6.js  地表 / 车漆 / 建筑 / 物件 / 植被 / 细节贴图
 ├── audio.js          音频索引（几 KB）
 └── audio/*.mp3       真实音频，进入游戏后按需下载
 ```
