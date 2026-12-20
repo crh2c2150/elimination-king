@@ -2,14 +2,25 @@
         (function() {
             'use strict';
 
-            /* GPU 能力探测 + 材质颜色兜底：必须在任何材质被创建之前完成 */
-            window.__USE_GL = false;
-            try {
-                if (location.search.indexOf('soft=1') < 0) {
-                    var _pcv0 = document.createElement('canvas');
-                    if (_pcv0.getContext('webgl2') || _pcv0.getContext('webgl')) window.__USE_GL = true;
+            /* 老浏览器可能没有 performance（IE9 / 旧安卓）：先装一个兜底对象，
+               后面所有 performance.now() 调用在任何浏览器里都不会抛错 */
+            if (!window.performance || typeof window.performance.now !== 'function') {
+                var _perfFallback = { now: function () { return Date.now(); } };
+                try {
+                    Object.defineProperty(window, 'performance',
+                        { value: _perfFallback, configurable: true, writable: true });
+                } catch (ePerf1) {
+                    try { window.performance = _perfFallback; } catch (ePerf2) { /* 个别浏览器锁死则由调用点兜底 */ }
                 }
-            } catch (eGL0) { window.__USE_GL = false; }
+            }
+
+            /* GPU 能力探测 + 材质颜色兜底：必须在任何材质被创建之前完成。
+               探测本身推迟到 initThree 开头执行（见60_game_tail.js），
+               避免在首屏关键路径上阻塞数秒；setValues 补丁按需读取 __USE_GL，
+               此时还没有任何材质被创建，语义与提前探测完全一致。 */
+            window.__USE_GL = false;
+            window.__GL_PROBE = null;
+            window.__GL_PROBED = false;
             if (!window.__colorFixHooked && window.THREE && THREE.Material && THREE.Material.prototype && THREE.Material.prototype.setValues) {
                 window.__colorFixHooked = true;
                 var _origSV0 = THREE.Material.prototype.setValues;
@@ -90,8 +101,8 @@
             };
 
             var WORLD_SIZE = 9000;
-            var OUTSIDE_LIMIT = 10;
-            var AI_FIGHT_INTERVAL = 18;
+            var OUTSIDE_LIMIT = 14;
+            var AI_FIGHT_INTERVAL = 30;
 
             var heightGrid = new Float32Array(GRID_RES * GRID_RES);
             var terrainGrid = new Uint8Array(GRID_RES * GRID_RES);

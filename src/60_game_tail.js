@@ -179,8 +179,15 @@
                         ['R', W15_R, Uint16Array, 2], ['M', W15_M, Uint8Array, 1], ['K', W15_K, Uint8Array, 1],
                         ['Z', W17_HZ, Uint16Array, 2]
                     ];
+                    var _unzipDone = 0;
+                    /* 每个分片解压完成都推进进度条（供统一进度引擎读取） */
+                    function _up() { window.__fhUnzipP = _unzipDone / (jobs.length + 1); }
+                    _up();
                     return Promise.all(jobs.map(function(j) {
-                        return j[1] ? w15unzip(w15prep(j[1])) : Promise.resolve(null);
+                        return (j[1] ? w15unzip(w15prep(j[1])) : Promise.resolve(null)).then(function(r) {
+                            _unzipDone++; _up();
+                            return r;
+                        });
                     })).then(function(res) {
                         var d = {};
                         for (var di = 0; di < jobs.length; di++) d[jobs[di][0]] = res[di] ? w15decode(res[di], jobs[di][2], jobs[di][3]) : null;
@@ -192,6 +199,7 @@
                         }
                         W15_H = W15_T = W15_R = W15_M = W15_K = W17_HZ = '';
                         try { buildRoadNetwork(); } catch (eRoad) { if (window.console) console.error('road gen failed:', eRoad); }
+                        window.__fhUnzipP = 1;
                     });
                 });
                 function w15Idx(x, z) {
@@ -1084,28 +1092,308 @@
             }
             var matchStartTime = 0;
             function applyRankedResult(win, kills) {
+                hideLootChoice();   /* 对局结束：收起战利品二选一 */
+                var elapsedS = matchStartTime ? (Date.now() - matchStartTime) / 1000 : 0;
                 if (matchStartTime) {
                     try {
                         recordLeaderboard({
                             mode: gameMode,
                             win: win,
                             kills: kills,
-                            time: (Date.now() - matchStartTime) / 1000
+                            time: elapsedS
                         });
                     } catch (e) {}
                     matchStartTime = 0;
                 }
                 if (!rankedMatch) return;
+
+                /* ---------- 反作弊裁决：异常 → 成绩无效 + 全榜通报 ---------- */
+                var cheat = acCheck(win);
                 var delta = win ? 32 + kills * 3 : -18 + kills * 3;
                 if (delta < -30) delta = -30;
                 var before = rankTier(rankedMMR).name;
-                rankedMMR = Math.max(0, rankedMMR + delta);
-                saveMMR();
+                if (!cheat) {
+                    rankedMMR = Math.max(0, rankedMMR + delta);
+                    saveMMR();
+                }
                 refreshRankUI();
                 var after = rankTier(rankedMMR).name;
+
+                /* ---------- 写入排位榜（含无效成绩标记） ---------- */
+                var entry = {
+                    n: getNick(), m: rankedMMR, k: Math.max(0, Math.round(kills || 0)),
+                    w: !!win, t: Math.round(elapsedS), d: Date.now(), bad: cheat ? 1 : 0
+                };
+                if (!cheat && rkTrack.length > 8) {
+                    /* 有效成绩才保存精彩回放轨迹（本局前 100% 过程采样） */
+                    var rid = 'rk' + Date.now();
+                    var reps = loadRK('fh_replays', []);
+                    reps.push({ id: rid, pts: rkTrack.slice() });
+                    while (reps.length > 4) reps.shift();
+                    saveRK('fh_replays', reps);
+                    entry.rid = rid;
+                }
+                var board = rkBoard();
+                board.push(entry);
+                board.sort(function(a, b) { return b.m - a.m; });
+                while (board.length > 15) board.pop();
+                saveRK(RK_BOARD_KEY, board);
+                rkTrack = [];
+
+                if (cheat) {
+                    var reps2 = rkReports();
+                    reps2.unshift({ n: entry.n, why: cheat, d: entry.d });
+                    while (reps2.length > 6) reps2.pop();
+                    saveRK(RK_REPORT_KEY, reps2);
+                    showMsg('🛡️ 反作弊：' + cheat + ' —— 成绩无效，已全榜通报', 5200);
+                    playSfx('deny', 0.8);
+                    return;
+                }
                 var msg = '📈 排位 ' + (delta >= 0 ? '+' : '') + delta + ' · ' + after + ' ' + rankedMMR;
                 if (before !== after) msg = '🎖️ 段位晋升 → ' + after + '！ ' + msg;
                 showMsg(msg, 4000);
+            }
+
+            /* ================= 排位赛大厅：昵称 / 规则 / 榜单 / 回放 / 反作弊 ================= */
+            var RK_BOARD_KEY = 'fh_ranked_board';
+            var RK_REPORT_KEY = 'fh_ranked_reports';
+            var RK_NICK_KEY = 'fh_nickname';
+            var RK_RIVALS = [
+                { n: '秋名山拓海', m: 1586 }, { n: 'ZeroCool', m: 1511 }, { n: '漂移教父', m: 1478 },
+                { n: 'Nightrider', m: 1423 }, { n: '弯道之王', m: 1395 }, { n: 'GhostLine', m: 1352 },
+                { n: '排水渠过弯', m: 1318 }, { n: 'ApexHunter', m: 1287 }, { n: '老司机阿强', m: 1241 },
+                { n: 'Rookie_88', m: 1174 }
+            ];
+            function loadRK(key, dflt) {
+                try { var v = JSON.parse(localStorage.getItem(key)); return v == null ? dflt : v; }
+                catch (e) { return dflt; }
+            }
+            function saveRK(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} }
+            function getNick() {
+                try { return localStorage.getItem(RK_NICK_KEY) || 'HORIZON DRIVER'; }
+                catch (e) { return 'HORIZON DRIVER'; }
+            }
+            function setNick(n) {
+                n = String(n || '').replace(/[<>&"]/g, '').slice(0, 14).trim() || 'HORIZON DRIVER';
+                try { localStorage.setItem(RK_NICK_KEY, n); } catch (e) {}
+                var el = document.querySelector('.fh-player-name');
+                if (el) el.textContent = n;
+                return n;
+            }
+            setNick(getNick());
+            function rkBoard() {
+                var arr = loadRK(RK_BOARD_KEY, null);
+                if (!arr || !arr.length) {
+                    arr = RK_RIVALS.map(function(r) {
+                        return { n: r.n, m: r.m, k: 0, w: false, t: 0, d: 0, bad: 0 };
+                    });
+                    saveRK(RK_BOARD_KEY, arr);
+                }
+                return arr;
+            }
+            function rkReports() { return loadRK(RK_REPORT_KEY, []); }
+
+            /* ---------- 反作弊遥测：排位局内每 0.5 秒采样速度与位移 ---------- */
+            var acState = { lx: 0, lz: 0, lt: 0, maxV: 0, jumps: 0, samples: 0 };
+            function acStart() {
+                acState = {
+                    lx: player.x, lz: player.z,
+                    lt: (window.performance && performance.now) ? performance.now() : Date.now(),
+                    maxV: 0, jumps: 0, samples: 0
+                };
+            }
+            setInterval(function() {
+                if (!rankedMatch || !gameActive) return;
+                var now = (window.performance && performance.now) ? performance.now() : Date.now();
+                var dt = (now - acState.lt) / 1000;
+                if (dt < 0.4) return;
+                var dx = player.x - acState.lx, dz = player.z - acState.lz;
+                var dist = Math.sqrt(dx * dx + dz * dz);
+                /* 正常极速约 40~110 米/秒；瞬移判定 >130 米/秒 */
+                if (dt < 2 && dist / dt > 130) acState.jumps++;
+                var v = Math.abs(player.speed);
+                if (v > acState.maxV) acState.maxV = v;
+                acState.lx = player.x; acState.lz = player.z; acState.lt = now;
+                acState.samples++;
+            }, 500);
+            function acCheck(win) {
+                var elapsed = matchStartTime ? (Date.now() - matchStartTime) / 1000 : 0;
+                if (acState.maxV > player.maxSpeed * 1.6 + 80) {
+                    return '异常速度 ' + Math.round(acState.maxV) + ' KM/H（上限 ' +
+                        Math.round(player.maxSpeed) + '）';
+                }
+                if (acState.jumps >= 3) return '检测到瞬移（' + acState.jumps + ' 次位移异常）';
+                if (win && elapsed > 0 && elapsed < 45) return '异常完赛时长 ' + Math.round(elapsed) + ' 秒';
+                return null;
+            }
+
+            /* ---------- 精彩回放轨迹采样 ---------- */
+            var rkTrack = [];
+            setInterval(function() {
+                if (!rankedMatch || !gameActive) return;
+                rkTrack.push([Math.round(player.x), Math.round(player.z)]);
+                if (rkTrack.length > 400) rkTrack.shift();
+            }, 400);
+
+            /* ---------- 回放画布：俯视轨迹动画 ---------- */
+            var rkReplayRAF = 0;
+            function rkFakePath(name) {
+                /* 榜上对手没有本机轨迹：按名字哈希生成一条稳定的演示路线 */
+                var h = 5381;
+                for (var i = 0; i < name.length; i++) h = ((h << 5) + h + name.charCodeAt(i)) >>> 0;
+                function rnd() { h = (h * 1103515245 + 12345) & 0x7fffffff; return h / 0x7fffffff; }
+                var pts = [], r = 260 + rnd() * 380, wob = rnd() * 6.28;
+                for (var j = 0; j < 170; j++) {
+                    var a = wob + j * 0.055;
+                    r += (rnd() - 0.5) * 14;
+                    if (r < 170) r = 170; if (r > 720) r = 720;
+                    pts.push([Math.round(Math.cos(a) * r + (rnd() - 0.5) * 40),
+                              Math.round(Math.sin(a) * r * 0.72 + (rnd() - 0.5) * 40)]);
+                }
+                return pts;
+            }
+            function playRKReplay(entry) {
+                var cv = document.getElementById('rk-replay');
+                if (!cv || !entry) return;
+                var g = cv.getContext('2d');
+                var pts = null;
+                if (entry.rid) {
+                    var reps = loadRK('fh_replays', []);
+                    for (var i = 0; i < reps.length; i++) {
+                        if (reps[i].id === entry.rid) { pts = reps[i].pts; break; }
+                    }
+                }
+                if (!pts || pts.length < 2) pts = rkFakePath(entry.n);
+                var title = document.getElementById('rk-replay-title');
+                if (title) {
+                    title.textContent = '第 ' + entry.rank + ' 名 · ' + entry.n + ' · ' +
+                        (entry.bad ? '⚠️ 成绩无效' : (entry.w ? '🏆 夺冠' : '🏁 完赛') +
+                         (entry.rid ? ' · 实录回放' : ' · 演示路线'));
+                }
+                var minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
+                for (var b = 0; b < pts.length; b++) {
+                    if (pts[b][0] < minx) minx = pts[b][0];
+                    if (pts[b][0] > maxx) maxx = pts[b][0];
+                    if (pts[b][1] < minz) minz = pts[b][1];
+                    if (pts[b][1] > maxz) maxz = pts[b][1];
+                }
+                var CW = cv.width, CH = cv.height, pad = 20;
+                var sc = Math.min((CW - pad * 2) / Math.max(1, maxx - minx),
+                                  (CH - pad * 2) / Math.max(1, maxz - minz));
+                var ox = pad + ((CW - pad * 2) - (maxx - minx) * sc) / 2;
+                var oz = pad + ((CH - pad * 2) - (maxz - minz) * sc) / 2;
+                function P(p) { return [ox + (p[0] - minx) * sc, oz + (p[1] - minz) * sc]; }
+                if (rkReplayRAF) cancelAnimationFrame(rkReplayRAF);
+                var t0 = (window.performance && performance.now) ? performance.now() : Date.now();
+                var dur = 4200;
+                (function step() {
+                    var now = (window.performance && performance.now) ? performance.now() : Date.now();
+                    var t = Math.min(1, (now - t0) / dur);
+                    var n = Math.max(2, Math.ceil(t * pts.length));
+                    g.fillStyle = '#060a16'; g.fillRect(0, 0, CW, CH);
+                    g.strokeStyle = 'rgba(120,160,230,0.10)'; g.lineWidth = 1;
+                    for (var gx = 0; gx < CW; gx += 32) { g.beginPath(); g.moveTo(gx, 0); g.lineTo(gx, CH); g.stroke(); }
+                    for (var gy = 0; gy < CH; gy += 32) { g.beginPath(); g.moveTo(0, gy); g.lineTo(CW, gy); g.stroke(); }
+                    g.lineWidth = 2.5; g.lineJoin = 'round';
+                    g.strokeStyle = 'rgba(120,200,255,0.85)';
+                    g.beginPath();
+                    for (var i = 0; i < n; i++) {
+                        var q = P(pts[i]);
+                        if (i === 0) g.moveTo(q[0], q[1]); else g.lineTo(q[0], q[1]);
+                    }
+                    g.stroke();
+                    var s0 = P(pts[0]);
+                    g.fillStyle = '#7dffab';
+                    g.beginPath(); g.arc(s0[0], s0[1], 5, 0, 6.2832); g.fill();
+                    var e0 = P(pts[pts.length - 1]);
+                    g.fillStyle = '#ff5a5a';
+                    g.beginPath(); g.arc(e0[0], e0[1], 5, 0, 6.2832); g.fill();
+                    var h0 = P(pts[n - 1]);
+                    g.fillStyle = '#ffd257';
+                    g.beginPath(); g.arc(h0[0], h0[1], 4 + Math.sin(now * 0.02) * 1.5, 0, 6.2832); g.fill();
+                    if (t < 1) rkReplayRAF = requestAnimationFrame(step);
+                })();
+            }
+
+            /* ---------- 面板渲染与开关 ---------- */
+            function renderRankedPanel() {
+                var t = rankTier(rankedMMR);
+                var badge = document.getElementById('rk-tier-badge');
+                if (badge) {
+                    badge.textContent = t.name;
+                    badge.style.background = 'linear-gradient(135deg, ' + t.color + ', ' + t.color + 'bb)';
+                    badge.style.boxShadow = '0 0 16px ' + t.color + '88';
+                }
+                var mmrEl = document.getElementById('rk-mmr-num');
+                if (mmrEl) mmrEl.textContent = rankedMMR;
+                var ti = RANK_TIERS.indexOf(t);
+                var nxt = ti >= 0 && ti < RANK_TIERS.length - 1 ? RANK_TIERS[ti + 1] : null;
+                var nextTxt = document.getElementById('rk-next-txt');
+                var nextFill = document.getElementById('rk-next-fill');
+                if (nxt) {
+                    var span = nxt.min - t.min;
+                    var got = rankedMMR - t.min;
+                    if (nextTxt) nextTxt.textContent = '距 ' + nxt.name + ' 还差 ' + (nxt.min - rankedMMR) + ' 分';
+                    if (nextFill) nextFill.style.width = Math.max(0, Math.min(100, Math.round(got * 100 / span))) + '%';
+                } else {
+                    if (nextTxt) nextTxt.textContent = '已登顶最高段位 · 守住王座！';
+                    if (nextFill) nextFill.style.width = '100%';
+                }
+                var tl = document.getElementById('rk-tier-list');
+                if (tl) {
+                    tl.innerHTML = RANK_TIERS.map(function(x) {
+                        return '<span class="' + (x === t ? 'cur' : '') + '">' + x.name + ' ' + x.min + '</span>';
+                    }).join('');
+                }
+                var nick = document.getElementById('ranked-name');
+                if (nick && document.activeElement !== nick) nick.value = getNick();
+                /* 排位榜（按排位分降序，前三名可点开回放） */
+                var arr = rkBoard().slice().sort(function(a, b) { return b.m - a.m; }).slice(0, 10);
+                var boardEl = document.getElementById('rk-board');
+                if (boardEl) {
+                    var html = '';
+                    for (var i = 0; i < arr.length; i++) {
+                        var r = arr[i];
+                        r.rank = i + 1;
+                        var me = r.n === getNick();
+                        var cls = 'rk-brow' + (i < 3 ? ' top replay' : '') + (r.bad ? ' bad' : '');
+                        var badge2 = r.bad ? '⚠️ 无效·通报' : (r.w ? '🏆 夺冠' : '🏁 完赛');
+                        html += '<div class="' + cls + '" data-i="' + i + '">' +
+                            '<span class="rb-r">' + (i + 1) + '</span>' +
+                            '<span class="rb-n">' + r.n + (me ? '（你）' : '') +
+                            '<span class="rb-sub"> · 淘汰 ' + r.k + (r.t ? ' · ' + Math.floor(r.t / 60) + ':' + String(r.t % 60).padStart(2, '0') : '') + '</span></span>' +
+                            '<span class="rb-badge">' + badge2 + '</span>' +
+                            '<span class="rb-s">' + r.m + '</span></div>';
+                    }
+                    boardEl.innerHTML = html;
+                    boardEl.onclick = function(e) {
+                        var row = e.target.closest ? e.target.closest('.rk-brow.replay') : null;
+                        if (!row) return;
+                        var idx = +row.getAttribute('data-i');
+                        if (arr[idx]) { playRKReplay(arr[idx]); playSfx('ui', 0.5); }
+                    };
+                }
+                var rp = document.getElementById('rk-report');
+                if (rp) {
+                    var reps = rkReports();
+                    rp.innerHTML = reps.map(function(x) {
+                        var dt = new Date(x.d);
+                        return '⚠️ ' + x.n + '：' + x.why + '（' + (dt.getMonth() + 1) + '/' + dt.getDate() +
+                            ' ' + String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0') + ' 全榜通报）';
+                    }).join('<br>');
+                }
+                if (arr.length) playRKReplay(arr[0]);
+            }
+            function openRankedPanel() {
+                var p = document.getElementById('ranked-panel');
+                if (!p) return;
+                renderRankedPanel();
+                p.classList.add('open');
+                playSfx('ui', 0.5);
+            }
+            function closeRankedPanel() {
+                var p = document.getElementById('ranked-panel');
+                if (p) p.classList.remove('open');
             }
 
             /* ---------- 排位光柱：地图上随机生成，抵达即可获得排位积分 ---------- */
@@ -1272,7 +1560,7 @@
                     }
                 }
                 var gcar = document.getElementById('fh-garage-car');
-                if (gcar) gcar.innerHTML = carSvgMarkup(player.customColor || cfg.color, 118, 38);
+                if (gcar) gcar.innerHTML = carSvgMarkup(player.customColor || cfg.color, 150, 51);
             }
 
             var dayProgress = 0.35;
@@ -1594,18 +1882,74 @@
                 });
             }
 
+            /* 车库展示用的车辆侧视 SVG：渐变车漆 + 流光高光 + 精致轮毂，主页和涂装预览共用 */
+            var carSvgUid = 0;
             function carSvgMarkup(c, w, h) {
-                return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 220 70">' +
-                    '<ellipse cx="110" cy="62" rx="80" ry="6" fill="rgba(0,0,0,0.3)"/>' +
-                    '<rect x="20" y="24" width="180" height="30" rx="14" fill="' + c + '"/>' +
-                    '<rect x="20" y="24" width="180" height="10" rx="5" fill="' + shadeColorHex(c, 25) + '" opacity="0.8"/>' +
-                    '<rect x="70" y="12" width="80" height="22" rx="8" fill="' + c + '"/>' +
-                    '<rect x="75" y="14" width="70" height="8" rx="4" fill="rgba(20,30,50,0.85)"/>' +
-                    '<circle cx="52" cy="56" r="10" fill="#111"/>' +
-                    '<circle cx="52" cy="56" r="4" fill="#666"/>' +
-                    '<circle cx="168" cy="56" r="10" fill="#111"/>' +
-                    '<circle cx="168" cy="56" r="4" fill="#666"/>' +
-                    '<rect x="100" y="32" width="20" height="6" rx="2" fill="rgba(255,255,255,0.4)"/>' +
+                var u = 'fhc' + (++carSvgUid);           /* 每次生成唯一 id，避免多处引用渐变冲突 */
+                var cTop = shadeColorHex(c, 38);
+                var cBot = shadeColorHex(c, -34);
+                var cMid = shadeColorHex(c, 6);
+                return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 220 76">' +
+                    '<defs>' +
+                        '<linearGradient id="bd' + u + '" x1="0" y1="0" x2="0" y2="1">' +
+                            '<stop offset="0" stop-color="' + cTop + '"/>' +
+                            '<stop offset="0.45" stop-color="' + cMid + '"/>' +
+                            '<stop offset="1" stop-color="' + cBot + '"/>' +
+                        '</linearGradient>' +
+                        '<linearGradient id="gl' + u + '" x1="0" y1="0" x2="0" y2="1">' +
+                            '<stop offset="0" stop-color="rgba(210,235,255,0.95)"/>' +
+                            '<stop offset="0.55" stop-color="rgba(80,120,170,0.9)"/>' +
+                            '<stop offset="1" stop-color="rgba(24,36,60,0.95)"/>' +
+                        '</linearGradient>' +
+                        '<linearGradient id="sh' + u + '" x1="0" y1="0" x2="1" y2="0">' +
+                            '<stop offset="0" stop-color="rgba(255,255,255,0)"/>' +
+                            '<stop offset="0.5" stop-color="rgba(255,255,255,0.55)"/>' +
+                            '<stop offset="1" stop-color="rgba(255,255,255,0)"/>' +
+                        '</linearGradient>' +
+                        '<clipPath id="cp' + u + '">' +
+                            '<path d="M14 56 Q14 38 40 35 L74 34 Q92 16 128 15 Q160 15 176 33 L198 37 Q208 40 207 50 L206 58 Q205 62 198 62 L22 62 Q15 62 14 56 Z"/>' +
+                        '</clipPath>' +
+                    '</defs>' +
+                    '<ellipse cx="112" cy="68" rx="86" ry="6" fill="rgba(0,0,0,0.35)"/>' +
+                    /* 车身主体 */
+                    '<path d="M14 56 Q14 38 40 35 L74 34 Q92 16 128 15 Q160 15 176 33 L198 37 Q208 40 207 50 L206 58 Q205 62 198 62 L22 62 Q15 62 14 56 Z" fill="url(#bd' + u + ')"/>' +
+                    /* 车窗玻璃 */
+                    '<path d="M82 33 Q96 20 126 19 Q152 19 168 33 Z" fill="url(#gl' + u + ')"/>' +
+                    '<path d="M124 19 L124 33 L168 33 Q152 19 126 19 Z" fill="rgba(10,18,34,0.35)"/>' +
+                    /* 车门线与把手 */
+                    '<path d="M110 36 L104 61" stroke="rgba(0,0,0,0.28)" stroke-width="1.4" fill="none"/>' +
+                    '<path d="M156 36 L160 61" stroke="rgba(0,0,0,0.28)" stroke-width="1.4" fill="none"/>' +
+                    '<rect x="126" y="42" width="16" height="4" rx="2" fill="rgba(255,255,255,0.55)"/>' +
+                    /* 侧裙阴影与车身腰线高光 */
+                    '<rect x="20" y="56" width="184" height="6" rx="3" fill="rgba(0,0,0,0.3)"/>' +
+                    '<path d="M18 44 Q110 40 204 45" stroke="rgba(255,255,255,0.35)" stroke-width="1.6" fill="none"/>' +
+                    /* 前大灯 / 尾灯 */
+                    '<path d="M196 39 Q206 41 207 48 L195 47 Z" fill="#fff6c8"/>' +
+                    '<path d="M196 39 Q206 41 207 48 L195 47 Z" fill="rgba(255,240,170,0.5)"><animate attributeName="opacity" values="1;0.45;1" dur="2.4s" repeatCount="indefinite"/></path>' +
+                    '<rect x="14" y="42" width="9" height="8" rx="3" fill="#ff4d4d"/>' +
+                    /* 流光高光扫过车身 */
+                    '<g clip-path="url(#cp' + u + ')">' +
+                        '<rect x="-70" y="10" width="52" height="56" fill="url(#sh' + u + ')" transform="skewX(-18)">' +
+                            '<animate attributeName="x" values="-70;250" dur="3.6s" repeatCount="indefinite"/>' +
+                        '</rect>' +
+                    '</g>' +
+                    /* 车轮：轮胎 + 轮毂辐条 */
+                    '<g>' +
+                        '<circle cx="58" cy="58" r="15" fill="#0e1014"/>' +
+                        '<circle cx="58" cy="58" r="9.5" fill="#3a4048"/>' +
+                        '<g stroke="#9aa4b2" stroke-width="1.6">' +
+                            '<line x1="58" y1="50.5" x2="58" y2="65.5"/><line x1="50.5" y1="58" x2="65.5" y2="58"/>' +
+                            '<line x1="52.7" y1="52.7" x2="63.3" y2="63.3"/><line x1="63.3" y1="52.7" x2="52.7" y2="63.3"/>' +
+                        '</g>' +
+                        '<circle cx="58" cy="58" r="3" fill="#e8edf3"/>' +
+                        '<circle cx="168" cy="58" r="15" fill="#0e1014"/>' +
+                        '<circle cx="168" cy="58" r="9.5" fill="#3a4048"/>' +
+                        '<g stroke="#9aa4b2" stroke-width="1.6">' +
+                            '<line x1="168" y1="50.5" x2="168" y2="65.5"/><line x1="160.5" y1="58" x2="175.5" y2="58"/>' +
+                            '<line x1="162.7" y1="52.7" x2="173.3" y2="63.3"/><line x1="173.3" y1="52.7" x2="162.7" y2="63.3"/>' +
+                        '</g>' +
+                        '<circle cx="168" cy="58" r="3" fill="#e8edf3"/>' +
+                    '</g>' +
                     '</svg>';
             }
 
@@ -1831,28 +2175,56 @@
             var pendingLevel = null;
             var lastMissionSave = 0;
             var lastLevelRetry = null;
-            var LEVEL_TYPES = ['sprint', 'time', 'drift', 'speed'];
-            var LEVEL_TYPE_NAMES = { sprint: '航点冲刺', time: '限时穿越', drift: '漂移大师', speed: '极速挑战' };
+            var LEVEL_TYPES = ['sprint', 'time', 'drift', 'speed', 'drag', 'gate'];
+            var LEVEL_TYPE_NAMES = {
+                sprint: '航点冲刺', time: '限时穿越', drift: '漂移大师',
+                speed: '极速挑战', drag: '直线加速', gate: '过杆点'
+            };
 
             function levelConfig(n) {
-                var type = LEVEL_TYPES[(n - 1) % 4];
+                var type = LEVEL_TYPES[(n - 1) % LEVEL_TYPES.length];
                 var tier = Math.ceil(n / 25);
+                /* 每关用关卡号做随机种子：布局/目标各不相同，但重玩时保持一致 */
+                var rs = (n * 9301 + 49297) & 0x7fffffff;
+                function lrnd() { rs = (rs * 1103515245 + 12345) & 0x7fffffff; return rs / 0x7fffffff; }
                 var cfg = { id: n, type: type, tier: tier,
+                    dir: (n % 8) * (Math.PI / 4),
                     name: '第' + n + '关 · ' + LEVEL_TYPE_NAMES[type],
                     reward: 300 + n * 35 };
-                if (type === 'sprint') { cfg.wps = 5 + tier * 2; cfg.time = 80 + tier * 15 + (n % 5) * 6; }
-                else if (type === 'time') { cfg.wps = 8 + tier * 3; cfg.time = 85 + tier * 12; }
-                else if (type === 'drift') { cfg.need = 350 + n * 28; cfg.time = 150; }
-                else { cfg.need = 108 + tier * 20; cfg.time = 150; }
+                if (type === 'sprint') {
+                    cfg.wps = 5 + tier * 2 + Math.floor(lrnd() * 3);
+                    cfg.time = 65 + cfg.wps * 9 + Math.floor(lrnd() * 15);
+                } else if (type === 'time') {
+                    cfg.wps = 7 + tier * 3 + Math.floor(lrnd() * 4);
+                    cfg.time = 75 + tier * 12 + Math.floor(lrnd() * 12);
+                } else if (type === 'drift') {
+                    cfg.need = 350 + n * 26 + Math.floor(lrnd() * 240);
+                    cfg.time = 140 + Math.floor(lrnd() * 40);
+                } else if (type === 'speed') {
+                    cfg.need = 106 + tier * 18 + Math.floor(lrnd() * 16);
+                    cfg.time = 140 + Math.floor(lrnd() * 40);
+                } else if (type === 'drag') {
+                    cfg.straight = true;
+                    cfg.wps = 5 + tier + Math.floor(lrnd() * 2);
+                    cfg.time = 55 + cfg.wps * 9;
+                } else {
+                    /* 过杆点：依次穿过检查杆，高速过杆额外奖励时间 */
+                    cfg.wps = 6 + tier * 2 + Math.floor(lrnd() * 3);
+                    cfg.time = 85 + cfg.wps * 7;
+                    cfg.gateSpeed = 110 + tier * 8;
+                }
                 return cfg;
             }
 
-            function buildWaypoints(count, straight) {
+            function buildWaypoints(count, straight, seed) {
                 var wps = [], ang = player.angle, x = player.x, z = player.z;
                 var half = WORLD_SIZE;
+                /* 带种子的伪随机：同一关每次进入布局一致，不同关各不相同 */
+                var rs = ((seed || 0) * 7919 + 104729) & 0x7fffffff;
+                function rnd() { rs = (rs * 1103515245 + 12345) & 0x7fffffff; return rs / 0x7fffffff; }
                 for (var i = 0; i < count; i++) {
-                    if (!straight) ang += (Math.random() - 0.5) * 1.1;
-                    var step = straight ? 140 : (200 + Math.random() * 170);
+                    if (!straight) ang += (rnd() - 0.5) * 1.1;
+                    var step = straight ? 140 : (200 + rnd() * 170);
                     x += Math.sin(ang) * step;
                     z += Math.cos(ang) * step;
                     if (x > half) x -= half * 2; else if (x < -half) x += half * 2;
@@ -1865,8 +2237,15 @@
             function setupLevelGoal(cfg) {
                 var g = { n: cfg.id, type: cfg.type, name: cfg.name, reward: cfg.reward,
                     have: 0, need: cfg.wps || cfg.need || 0, timeLeft: cfg.time || 999,
-                    wps: null, lastDrift: 0 };
-                if (cfg.wps) g.wps = buildWaypoints(cfg.wps, cfg.straight);
+                    wps: null, lastDrift: 0, gateSpeed: cfg.gateSpeed || 0 };
+                if (cfg.wps) {
+                    /* 每关固定出生朝向，配合种子生成独有路线 */
+                    if (cfg.dir !== undefined && cfg.dir !== null) player.angle = cfg.dir;
+                    g.wps = buildWaypoints(cfg.wps, cfg.straight,
+                        cfg.seed !== undefined ? cfg.seed : (cfg.id || 0));
+                }
+                /* 好友对拼：记录起始时间，完赛时回传成绩 */
+                if (cfg.ta) { g.ta = cfg.ta; g.t0 = Date.now(); }
                 levelGoal = g;
                 /* 未通关退出的关卡一律重置：不恢复 have / timeLeft，其余存档保持不变 */
                 saveMission();
@@ -1892,7 +2271,7 @@
                 }
                 var g = levelGoal;
                 if (!g || !gameActive) return;
-                if (g.type === 'sprint' || g.type === 'time') {
+                if (g.type === 'sprint' || g.type === 'time' || g.type === 'drag' || g.type === 'gate') {
                     g.timeLeft -= dt;
                     var wp = g.wps[g.have];
                     if (wp) {
@@ -1900,12 +2279,25 @@
                         if (dx * dx + dz * dz < 65 * 65) {
                             wp.done = true; g.have++;
                             playSfx('checkpoint', 0.7);
-                            showMsg('🏁 航点 ' + g.have + '/' + g.need, 1000);
+                            if (g.type === 'gate') {
+                                /* 过杆点：达到目标速度过杆额外 +2 秒 */
+                                var gspd = Math.abs(player.speed);
+                                if (g.gateSpeed && gspd >= g.gateSpeed) {
+                                    g.timeLeft += 2;
+                                    showMsg('⚡ 高速过杆 +2s（' + Math.round(gspd) + ' km/h）', 1300);
+                                } else {
+                                    showMsg('🏁 过杆 ' + g.have + '/' + g.need +
+                                        (g.gateSpeed ? ' · ' + Math.round(gspd) + '/' + g.gateSpeed + ' km/h 可+2s' : ''), 1100);
+                                }
+                            } else {
+                                showMsg('🏁 航点 ' + g.have + '/' + g.need, 1000);
+                            }
                         }
                     }
                     if (g.have >= g.need) return finishLevel(true);
-                    if (g.timeLeft <= 0) return finishLevel(false, '时间到 · ' + g.have + '/' + g.need + ' 航点');
-                    setLevelHud('航点 ' + g.have + '/' + g.need + ' · ' + Math.max(0, Math.ceil(g.timeLeft)) + 's');
+                    if (g.timeLeft <= 0) return finishLevel(false, '时间到 · ' + g.have + '/' + g.need + (g.type === 'gate' ? ' 过杆' : ' 航点'));
+                    setLevelHud((g.type === 'gate' ? '过杆 ' : g.type === 'drag' ? '路段 ' : '航点 ') +
+                        g.have + '/' + g.need + ' · ' + Math.max(0, Math.ceil(g.timeLeft)) + 's');
                 } else if (g.type === 'drift') {
                     g.timeLeft -= dt;
                     var d = player.driftScore - g.lastDrift;
@@ -1933,6 +2325,7 @@
                 var g = levelGoal;
                 if (!g) return;
                 levelGoal = null;
+                if (g.ta) frFinishTA(win);
                 gameActive = false;
                 gameFinished = true;
                 var chip = document.getElementById('level-chip');
@@ -1983,13 +2376,13 @@
             }
 
             function startChallenge(type) {
-                var t = type === 'drag' ? 'sprint' : type;
+                var t = type === 'drag' ? 'drag' : type;
                 var cfg = { id: 0, type: t, straight: (type === 'drag'),
                     name: type === 'drag' ? '直线加速 · 0-840m'
                         : type === 'time' ? '计时赛 · 分秒必争'
                         : type === 'drift' ? '漂移赛 · 滑行积分' : '极速挑战 · 拉极速',
                     reward: 500 };
-                if (t === 'sprint') { cfg.wps = 6; cfg.time = type === 'drag' ? 70 : 95; }
+                if (t === 'sprint' || t === 'drag') { cfg.wps = 6; cfg.time = type === 'drag' ? 70 : 95; }
                 else if (t === 'time') { cfg.wps = 8; cfg.time = 100; }
                 else if (t === 'drift') { cfg.need = 900; cfg.time = 180; }
                 else { cfg.need = 145; cfg.time = 180; }
@@ -2034,11 +2427,12 @@
             });
 
             function closeHomePanels() {
-                var ids = ['level-panel', 'shop-panel', 'lottery-panel', 'level-result'];
+                var ids = ['level-panel', 'shop-panel', 'lottery-panel', 'level-result', 'friends-panel'];
                 for (var i = 0; i < ids.length; i++) {
                     var el = document.getElementById(ids[i]);
                     if (el) el.classList.remove('open');
                 }
+                if (window.__closeMoreMenu) window.__closeMoreMenu();
             }
 
             function openLevelPanel() {
@@ -2153,15 +2547,24 @@
             (function() {
                 var moreBtn = document.getElementById('menu-more');
                 if (!moreBtn) return;
-                moreBtn.addEventListener('click', function() {
-                    var m = document.getElementById('more-menu');
-                    var open = m.classList.toggle('open');
+                var m = document.getElementById('more-menu');
+                function setMore(open) {
+                    m.classList.toggle('open', open);
                     moreBtn.classList.toggle('open', open);
-                    /* 主页默认不可下划；只有展开「更多玩法」内容变高时才临时允许内部滚动 */
-                    var hs = document.getElementById('home-screen');
-                    if (hs) hs.classList.toggle('scrollable', open);
                     playSfx('ui', 0.5);
+                }
+                moreBtn.addEventListener('click', function() {
+                    setMore(!m.classList.contains('open'));
                 });
+                /* 点遮罩空白处或关闭按钮收起弹窗 */
+                m.addEventListener('click', function(e) {
+                    if (e.target === m || (e.target.classList && e.target.classList.contains('more-close'))) setMore(false);
+                });
+                /* 供其它面板/开局流程统一关闭 */
+                window.__closeMoreMenu = function() {
+                    m.classList.remove('open');
+                    moreBtn.classList.remove('open');
+                };
             })();
 
             document.getElementById('menu-timer').addEventListener('click', function() { startChallenge('time'); });
@@ -2295,14 +2698,355 @@
                 startGame('eliminator');
             });
             document.getElementById('menu-ranked').addEventListener('click', function() {
-                startGame('eliminator', true);
+                openRankedPanel();
             });
+            (function() {
+                var p = document.getElementById('ranked-panel');
+                if (!p) return;
+                document.getElementById('ranked-close').addEventListener('click', function() {
+                    closeRankedPanel(); playSfx('ui', 0.5);
+                });
+                /* 点遮罩空白处关闭 */
+                p.addEventListener('click', function(e) {
+                    if (e.target === p) { closeRankedPanel(); playSfx('ui', 0.4); }
+                });
+                document.getElementById('ranked-name-save').addEventListener('click', function() {
+                    var input = document.getElementById('ranked-name');
+                    var n = setNick(input.value);
+                    input.value = n;
+                    playSfx('ui', 0.6);
+                    showMsg('✅ 昵称已保存：' + n, 1800);
+                    renderRankedPanel();
+                });
+                document.getElementById('ranked-name').addEventListener('keydown', function(e) {
+                    if (e.keyCode === 13) document.getElementById('ranked-name-save').click();
+                });
+                document.getElementById('ranked-start').addEventListener('click', function() {
+                    closeRankedPanel();
+                    playSfx('ui', 0.7);
+                    startGame('eliminator', true);
+                });
+            })();
             document.getElementById('menu-free').addEventListener('click', function() {
                 startGame('freeroam');
             });
             document.getElementById('menu-online').addEventListener('click', function() {
+                var _rid = document.getElementById('room-id-input');
+                if (_rid && !_rid.value) _rid.value = getFriendCode();
                 document.getElementById('online-modal').classList.add('open');
             });
+
+            /* ================= 好友系统：自定义 ID / 在线状态 / 联机漫游 / 单挑 / 对拼 ================= */
+            var FR_KEY = 'fh_friends';
+            var FR_CODE_KEY = 'fh_friend_code';
+            var FR_WL_KEY = 'fh_fr_wl';
+            var frPending = null;        /* 等连接建立后要发送的动作 */
+            var frProbePeer = null;      /* 在线状态探测用的临时 peer */
+            var frStatus = {};           /* code -> 'on' | 'off' | 'probing' */
+            var frTA = null;             /* 本局对拼状态 */
+            var frTARes = null;          /* 对方对拼成绩（秒），null=未收到 */
+
+            function getFriendCode() {
+                var c = '';
+                try { c = localStorage.getItem(FR_CODE_KEY) || ''; } catch (e) {}
+                c = String(c).toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
+                if (!c) {
+                    /* PeerJS 安全字符集：去掉易混淆的 I/O/0/1 */
+                    var alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+                    for (var i = 0; i < 7; i++) c += alphabet[Math.floor(Math.random() * alphabet.length)];
+                    try { localStorage.setItem(FR_CODE_KEY, c); } catch (e) {}
+                }
+                return c;
+            }
+            function frEsc(s) {
+                return String(s == null ? '' : s).replace(/[&<>"]/g, function(ch) {
+                    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch];
+                });
+            }
+            function loadFriends() {
+                try { var a = JSON.parse(localStorage.getItem(FR_KEY) || '[]'); return Array.isArray(a) ? a : []; }
+                catch (e) { return []; }
+            }
+            function saveFriends(a) { try { localStorage.setItem(FR_KEY, JSON.stringify(a.slice(0, 40))); } catch (e) {} }
+            function loadFrWL() {
+                try { return JSON.parse(localStorage.getItem(FR_WL_KEY) || '{}') || {}; } catch (e) { return {}; }
+            }
+            function saveFrWL(o) { try { localStorage.setItem(FR_WL_KEY, JSON.stringify(o)); } catch (e) {} }
+            function updateFriendNick(code, name) {
+                if (!code || !name) return;
+                var arr = loadFriends();
+                for (var i = 0; i < arr.length; i++) {
+                    if (arr[i].code === code) {
+                        var nn = String(name).slice(0, 14);
+                        if (arr[i].nick !== nn) { arr[i].nick = nn; saveFriends(arr); renderFriends(); }
+                        return;
+                    }
+                }
+            }
+
+            /* ---------- 在线状态探测：向 forza-host-<ID> 发探针连接 ---------- */
+            function stopFrProbe() {
+                if (frProbePeer) { try { frProbePeer.destroy(); } catch (e) {} frProbePeer = null; }
+            }
+            function probeFriends() {
+                var list = loadFriends();
+                if (!list.length) { renderFriends(); return; }
+                if (typeof Peer === 'undefined') {
+                    list.forEach(function(f) { frStatus[f.code] = 'off'; });
+                    renderFriends();
+                    return;
+                }
+                list.forEach(function(f) {
+                    /* 自己正用这个 ID 开房 → 必然在线 */
+                    if (isHost && myRoomId === f.code) { frStatus[f.code] = 'on'; return; }
+                    frStatus[f.code] = 'probing';
+                });
+                renderFriends();
+                stopFrProbe();
+                var pp;
+                try { pp = frProbePeer = new Peer(PEER_OPTS); } catch (e) {
+                    list.forEach(function(f) { if (frStatus[f.code] === 'probing') frStatus[f.code] = 'off'; });
+                    renderFriends();
+                    return;
+                }
+                pp.on('open', function() {
+                    if (pp !== frProbePeer) return;
+                    list.forEach(function(f) {
+                        if (frStatus[f.code] === 'on') return;
+                        var conn, settled = false;
+                        try {
+                            conn = pp.connect('forza-host-' + f.code, { reliable: true, metadata: { probe: 1 } });
+                        } catch (e) { frStatus[f.code] = 'off'; renderFriends(); return; }
+                        var done = function(ok) {
+                            if (settled || pp !== frProbePeer) return;
+                            settled = true;
+                            frStatus[f.code] = ok ? 'on' : 'off';
+                            try { conn.close(); } catch (e) {}
+                            renderFriends();
+                        };
+                        conn.on('open', function() { done(true); });
+                        conn.on('error', function() { done(false); });
+                        conn.on('close', function() { done(false); });
+                        setTimeout(function() { done(false); }, 9000);
+                    });
+                    setTimeout(stopFrProbe, 13000);
+                });
+                pp.on('error', function() {
+                    if (pp !== frProbePeer) return;
+                    list.forEach(function(f) { if (frStatus[f.code] === 'probing') frStatus[f.code] = 'off'; });
+                    renderFriends();
+                    stopFrProbe();
+                });
+            }
+
+            /* ---------- 列表渲染 ---------- */
+            function renderFriends() {
+                var list = document.getElementById('fr-list');
+                if (!list) return;
+                var arr = loadFriends();
+                var wl = loadFrWL();
+                if (!arr.length) {
+                    list.innerHTML = '<div class="fr-empty">还没有好友 · 输入对方 ID 添加</div>';
+                    return;
+                }
+                var html = '';
+                for (var i = 0; i < arr.length; i++) {
+                    var f = arr[i];
+                    var st = frStatus[f.code] || '';
+                    var stCls = st === 'on' ? 'on' : (st === 'probing' ? 'probing' : '');
+                    var stTxt = st === 'on' ? '● 在线' : (st === 'probing' ? '探测中…' : '离线');
+                    var w = wl[f.code];
+                    var inRoom = friendInRoom(f.code);
+                    html += '<div class="fr-row" data-code="' + frEsc(f.code) + '">' +
+                        '<div class="fr-row-top">' +
+                        '<span class="fr-dot ' + stCls + '"></span>' +
+                        '<span class="fr-name">' + frEsc(f.nick || f.code) + '</span>' +
+                        '<span class="fr-code">' + frEsc(f.code) + '</span>' +
+                        '<span class="fr-status' + (st === 'on' ? 'on' : '') + '">' + stTxt + '</span>' +
+                        '<button class="fr-del" data-act="del" aria-label="删除">✕</button>' +
+                        '</div>' +
+                        '<div class="fr-acts">' +
+                        '<button class="prime" data-act="join">🚗 申请联机·漫游</button>' +
+                        '<button data-act="duel">⚔️ 1v1 单挑</button>' +
+                        '<button data-act="ta-time">⏱ 圈速对拼</button>' +
+                        '<button data-act="ta-drift">🌀 漂移对拼</button>' +
+                        '</div>' +
+                        '<div class="fr-wl">' + (w ? '对拼战绩 ' + w[0] + ' 胜 ' + w[1] + ' 负' : '暂无对拼记录') +
+                        (inRoom ? ' · 🟢 当前同房' : '') + '</div>' +
+                        '</div>';
+                }
+                list.innerHTML = html;
+            }
+
+            function friendInRoom(code) {
+                if (!onlineConnected || !code) return false;
+                if (myRoomId === code) return true;
+                var found = false;
+                remotePlayers.forEach(function(p) { if (p.fc === code) found = true; });
+                return found;
+            }
+
+            function openFriendsPanel() {
+                closeHomePanels();
+                var el = document.getElementById('fr-my-code');
+                if (el) el.textContent = getFriendCode();
+                document.getElementById('friends-panel').classList.add('open');
+                renderFriends();
+                probeFriends();
+                playSfx('ui', 0.5);
+            }
+            function joinFriendRoom(code) {
+                document.getElementById('friends-panel').classList.remove('open');
+                document.getElementById('online-modal').classList.add('open');
+                var inp = document.getElementById('room-id-input');
+                if (inp) inp.value = code;
+                leaveRoom();
+                setTimeout(function() { joinRoom(code); }, 120);
+            }
+            function frAction(act, code, nick) {
+                if (act === 'join') { joinFriendRoom(code); return; }
+                if (friendInRoom(code)) {
+                    frDoAction(act, code, nick);
+                } else {
+                    frPending = { action: act, code: code, nick: nick };
+                    joinFriendRoom(code);
+                    showMsg('正在加入 ' + (nick || code) + ' 的房间，连接后开始…', 2800);
+                }
+            }
+            function frDoAction(act, code, nick) {
+                frPending = null;
+                if (act === 'duel') {
+                    broadcastToPeers({
+                        type: 'fr-req', action: 'duel', from: getFriendCode(), to: code,
+                        x: player.x, z: player.z, name: getNick()
+                    });
+                    showMsg('⚔️ 单挑申请已发送给 ' + (nick || code), 2400);
+                } else {
+                    broadcastToPeers({
+                        type: 'fr-req', action: act, from: getFriendCode(), to: code, name: getNick()
+                    });
+                    frStartTA(act === 'ta-time' ? 'time' : 'drift', code);
+                    showMsg('⚔️ 对拼开始：' + (act === 'ta-time' ? '圈速' : '漂移') +
+                        '同路线 · 与 ' + (nick || '好友') + ' 比成绩', 3200);
+                }
+            }
+
+            /* ---------- 对拼（圈速 / 漂移）：双方跑同一条种子路线，比用时 ---------- */
+            function frStartTA(kind, otherCode) {
+                frTA = { kind: kind, other: otherCode, done: false, myT: null, t0: Date.now() };
+                frTARes = null;
+                var cfg = kind === 'time'
+                    ? { id: 0, type: 'sprint', wps: 8, time: 130, seed: 777, dir: 0, ta: 'time', reward: 0, name: '⚔️ 圈速对拼' }
+                    : { id: 0, type: 'drift', need: 650, time: 160, ta: 'drift', reward: 0, name: '⚔️ 漂移对拼' };
+                pendingLevel = cfg;
+                closeHomePanels();
+                startGame('level');
+            }
+            function frFinishTA(win) {
+                if (!frTA || frTA.done) return;
+                frTA.done = true;
+                frTA.myT = win ? Math.round((Date.now() - frTA.t0) / 100) / 10 : null;
+                broadcastToPeers({
+                    type: 'fr-res', from: getFriendCode(), to: frTA.other,
+                    t: frTA.myT, kind: frTA.kind, name: getNick()
+                });
+                if (frTARes !== null) frCompareTA();
+                else showMsg(frTA.myT !== null ? '🏁 冲线！成绩 ' + frTA.myT + 's，等待对手…' : '❌ 未完赛…', 3000);
+            }
+            function frCompareTA() {
+                if (!frTA || !frTA.done || frTARes === null) return;
+                var mine = frTA.myT, theirs = frTARes, msg, win = false;
+                if (mine === null && theirs === null) msg = '⚔️ 对拼结果：双双未完赛，平局！';
+                else if (mine === null) msg = '⚔️ 对拼结果：你未完赛，' + frTA.other + ' 完赛获胜';
+                else if (theirs === null || !isFinite(theirs)) { msg = '⚔️ 对拼结果：你 ' + mine.toFixed(1) + 's 完赛，对手未完赛 —— 你获胜！🎉'; win = true; }
+                else if (mine < theirs) { msg = '⚔️ 对拼结果：你 ' + mine.toFixed(1) + 's vs 对手 ' + theirs.toFixed(1) + 's —— 你获胜！🎉'; win = true; }
+                else if (mine > theirs) msg = '⚔️ 对拼结果：你 ' + mine.toFixed(1) + 's vs 对手 ' + theirs.toFixed(1) + 's —— 对手获胜';
+                else msg = '⚔️ 对拼结果：双方 ' + mine.toFixed(1) + 's —— 平局！';
+                var wl = loadFrWL();
+                var w = wl[frTA.other] || [0, 0];
+                if (win) w[0]++;
+                else if (msg.indexOf('对手获胜') >= 0) w[1]++;
+                wl[frTA.other] = w;
+                saveFrWL(wl);
+                showMsg(msg, 6000);
+                playSfx(win ? 'victory' : 'defeat', 0.85);
+                frTA = null;
+                frTARes = null;
+            }
+
+            /* ---------- 面板事件 ---------- */
+            document.getElementById('menu-friends').addEventListener('click', openFriendsPanel);
+            document.getElementById('friends-close').addEventListener('click', function() {
+                document.getElementById('friends-panel').classList.remove('open');
+                stopFrProbe();
+                playSfx('ui', 0.5);
+            });
+            document.getElementById('fr-copy').addEventListener('click', function() {
+                var code = getFriendCode();
+                var done = false;
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText(code);
+                        done = true;
+                    }
+                } catch (e) {}
+                if (!done) {
+                    var ta = document.createElement('textarea');
+                    ta.value = code;
+                    document.body.appendChild(ta);
+                    ta.select();
+                    try { document.execCommand('copy'); } catch (e) {}
+                    document.body.removeChild(ta);
+                }
+                showMsg('📋 ID 已复制：' + code, 2200);
+            });
+            document.getElementById('fr-add-btn').addEventListener('click', function() {
+                var inp = document.getElementById('fr-search');
+                var code = String(inp.value || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
+                if (code.length < 4) { showMsg('⚠️ 请输入有效的好友 ID（至少 4 位）', 2600); return; }
+                if (code === getFriendCode()) { showMsg('⚠️ 这是你自己的 ID', 2200); return; }
+                var arr = loadFriends();
+                for (var i = 0; i < arr.length; i++) {
+                    if (arr[i].code === code) { showMsg('已经在好友列表里了', 2200); return; }
+                }
+                arr.push({ code: code, nick: 'ID·' + code.slice(0, 5), at: Date.now() });
+                saveFriends(arr);
+                inp.value = '';
+                frStatus[code] = 'probing';
+                renderFriends();
+                probeFriends();
+                showMsg('✅ 已添加 ' + code + ' · 让对方把昵称发你即可自动同步', 2800);
+            });
+            document.getElementById('fr-search').addEventListener('keydown', function(e) {
+                if (e.keyCode === 13) document.getElementById('fr-add-btn').click();
+            });
+            document.getElementById('fr-list').addEventListener('click', function(e) {
+                var btn = e.target.closest ? e.target.closest('button') : null;
+                if (!btn) return;
+                var row = e.target.closest('.fr-row');
+                if (!row) return;
+                var code = row.getAttribute('data-code');
+                var arr = loadFriends(), nick = code;
+                for (var i = 0; i < arr.length; i++) if (arr[i].code === code) nick = arr[i].nick || code;
+                var act = btn.getAttribute('data-act');
+                if (act === 'del') {
+                    saveFriends(loadFriends().filter(function(f) { return f.code !== code; }));
+                    delete frStatus[code];
+                    renderFriends();
+                    showMsg('已删除好友 ' + code, 1800);
+                    return;
+                }
+                frAction(act, code, nick);
+            });
+
+            /* 房间号默认用自己的 ID：好友搜这个号即可加入 */
+            (function() {
+                var rid = document.getElementById('room-id-input');
+                if (rid && !rid.value) rid.value = getFriendCode();
+                var myc = document.getElementById('fr-my-code');
+                if (myc) myc.textContent = getFriendCode();
+            })();
+
             document.getElementById('menu-keybind').addEventListener('click', function() {
                 document.getElementById('home-screen').classList.add('hidden');
                 document.getElementById('keybind-panel').classList.add('open');
@@ -2312,6 +3056,7 @@
                 preloadModelTextures();
                 gameMode = mode;
                 rankedMatch = !!ranked;
+                if (rankedMatch) { rkTrack = []; acStart(); }
                 matchKills = 0;
                 matchStartTime = Date.now();
                 setFreeAllCars(mode === 'freeroam');
@@ -2363,12 +3108,22 @@
                     aliveCount = TOTAL_OPP + 1;
                     gameFinished = false;
 
+                    /* 出生点：在四个群系 + 中部多样点位中随机空降（不再是固定原点） */
+                    var _sp = pickElimSpawn();
+                    player.x = _sp[0];
+                    player.z = _sp[1];
+                    player.y = groundH(_sp[0], _sp[1]);
+                    camX = _sp[0];
+                    camZ = _sp[1];
+                    camY = player.y + 6;
+
                     zone.cx = 0; zone.cz = 0;
                     zone.radius = WORLD_SIZE * 0.45;
                     zone.targetRadius = WORLD_SIZE * 0.45;
-                    zone.shrinkRate = 45;
+                    zone.shrinkRate = 30;
                     zone.stage = 1;
                     zone.stageTimer = 0;
+                    zone.stageDuration = 42;
                     zone.active = true;
                     zone.outsideTimeLeft = OUTSIDE_LIMIT;
 
@@ -2382,6 +3137,8 @@
 
                     document.getElementById('final-banner').classList.remove('active');
                     document.getElementById('final-progress').classList.remove('active');
+                    /* 开局动画：全地图展示 + 高空俯冲入场（期间冻结物理） */
+                    startElimIntro(_sp[0], _sp[1]);
                 } else {
                     opponents = [];
                     aliveCount = 1;
@@ -2429,8 +3186,8 @@
                 var pack = getCarByLevel(lv, variant);
                 var ox, oz, tries = 0;
                 do {
-                    ox = (Math.random() - 0.5) * WORLD_SIZE * 1.5;
-                    oz = (Math.random() - 0.5) * WORLD_SIZE * 1.5;
+                    ox = (Math.random() - 0.5) * WORLD_SIZE * 0.92;
+                    oz = (Math.random() - 0.5) * WORLD_SIZE * 0.92;
                     tries++;
                 } while (isOnMountain(ox, oz) && tries < 10);
 
@@ -2438,7 +3195,7 @@
                     x: ox, z: oz, y: groundH(ox, oz),
                     angle: Math.random() * Math.PI * 2,
                     speed: 0, level: lv,
-                    maxSpeed: Math.min(pack.spd * (0.7 + Math.random() * 0.2), pack.spd * 0.85),
+                    maxSpeed: Math.min(pack.spd * (0.62 + Math.random() * 0.16), pack.spd * 0.78),
                     accel: pack.acc * (0.6 + Math.random() * 0.25),
                     alive: true, inH2H: false,
                     name: '对手' + (index + 1),
@@ -2449,6 +3206,102 @@
                     retargetTimer: 3 + Math.random() * 5,
                     aiFightTimer: Math.random() * 2 + 1
                 });
+            }
+
+            /* ================= 淘汰之王：多群系随机出生 + 开局全图展示动画 ================= */
+            var ELIM_SPAWNS = [
+                [2300, -2300], [-2400, -2400], [-2400, 2400], [2400, 2400],
+                [600, -2700], [-2700, 400], [300, 2900], [-500, -3100],
+                [2900, 300], [-300, 700], [1700, 900], [-1600, -900]
+            ];
+            function isWaterAt(x, z) {
+                try {
+                    var gi = w15Idx(x, z);
+                    if (W15t && gi >= 0) return W15t[gi] === TERRAIN_IDX.water;
+                    var GR = GRID_RES;
+                    var fx = Math.floor((x / (WORLD_SIZE * 2) + 0.5) * GR);
+                    var fz = Math.floor((z / (WORLD_SIZE * 2) + 0.5) * GR);
+                    if (fx < 0) fx = 0; if (fx >= GR) fx = GR - 1;
+                    if (fz < 0) fz = 0; if (fz >= GR) fz = GR - 1;
+                    return terrainGrid[fz * GR + fx] === TERRAIN_IDX.water;
+                } catch (e) { return false; }
+            }
+            function pickElimSpawn() {
+                /* 在四个群系 + 中部多样点位里随机挑安全落点：避开山地、水域与河道 */
+                var tries = 0;
+                while (tries++ < 30) {
+                    var p = ELIM_SPAWNS[Math.floor(Math.random() * ELIM_SPAWNS.length)];
+                    var x = p[0] + (Math.random() - 0.5) * 420;
+                    var z = p[1] + (Math.random() - 0.5) * 420;
+                    if (Math.abs(x) > 4200 || Math.abs(z) > 4200) continue;
+                    if (isOnMountain(x, z) || isWaterAt(x, z)) continue;
+                    if (Math.abs(z - riverCenterZ(x)) < 380) continue;
+                    return [x, z];
+                }
+                return [0, 0];
+            }
+            var elimIntro = { active: false, t: 0, sx: 0, sz: 0, name: '', faded: false };
+            var ELIM_MAP_T = 2.4, ELIM_DIVE_T = 3.0;
+            function startElimIntro(sx, sz) {
+                elimIntro.active = true;
+                elimIntro.t = 0;
+                elimIntro.faded = false;
+                elimIntro.sx = sx;
+                elimIntro.sz = sz;
+                elimIntro.name = getBiomeName(sx, sz) || '未知群系';
+                var ov = document.getElementById('elim-intro');
+                if (ov) {
+                    ov.classList.remove('fade');
+                    var sub = document.getElementById('ei-sub');
+                    if (sub) sub.textContent = '空降坐标 · ' + elimIntro.name + ' · ' + TOTAL_OPP + ' 名对手已入场';
+                    drawIntroMap(sx, sz);
+                    ov.classList.add('active');
+                }
+                playSfx('ui', 0.7);
+            }
+            function drawIntroMap(sx, sz) {
+                var cv = document.getElementById('ei-map');
+                if (!cv) return;
+                if (!mmBase && worldGenState.done) buildMinimapBase();
+                if (!mmBase) return;
+                var g = cv.getContext('2d');
+                var S = cv.width;
+                g.clearRect(0, 0, S, S);
+                g.drawImage(mmBase, 0, 0, S, S);
+                var scale = S / (WORLD_SIZE * 2);
+                function MX(wx) { return (wx + WORLD_SIZE) * scale; }
+                function MZ(wz) { return (WORLD_SIZE - wz) * scale; }
+                /* 安全区紫圈 */
+                g.strokeStyle = 'rgba(176,74,255,0.95)';
+                g.lineWidth = 2.5;
+                g.beginPath();
+                g.arc(MX(zone.cx), MZ(zone.cz), zone.radius * scale, 0, 6.2832);
+                g.stroke();
+                /* 空降坐标脉冲标记 */
+                var px = MX(sx), pz = MZ(sz);
+                g.fillStyle = 'rgba(255,210,87,0.35)';
+                g.beginPath(); g.arc(px, pz, 14, 0, 6.2832); g.fill();
+                g.fillStyle = '#ffd257';
+                g.beginPath(); g.arc(px, pz, 6, 0, 6.2832); g.fill();
+                g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
+            }
+            function updateElimIntro(dt) {
+                elimIntro.t += dt;
+                var ov = document.getElementById('elim-intro');
+                /* 地图展示结束 → 展示层淡出，3D 高空俯冲接管 */
+                if (!elimIntro.faded && elimIntro.t >= ELIM_MAP_T * 0.92) {
+                    elimIntro.faded = true;
+                    if (ov) ov.classList.add('fade');
+                }
+                if (elimIntro.t >= ELIM_MAP_T + ELIM_DIVE_T) {
+                    elimIntro.active = false;
+                    if (ov) {
+                        ov.classList.remove('active');
+                        ov.classList.remove('fade');
+                    }
+                    showMsg('🏁 空降完成 · 求生开始！', 2600);
+                    feedAdd('🪂 空降坐标：' + elimIntro.name);
+                }
             }
 
             function applyLevel(lv, variant) {
@@ -2470,6 +3323,7 @@
             }
 
             function resetGame() {
+                hideLootChoice();
                 if (gameMode === 'eliminator') {
                     init('eliminator');
                 } else {
@@ -2767,6 +3621,11 @@
                     case 'hello':
                         if (typeof data.peerId !== 'string' || data.peerId.length > 64) return;
                         createRemotePlayerMesh(data.peerId, data.level, data.plate, data.color);
+                        /* 记录好友 ID，用于判断是否与某好友同房 */
+                        if (typeof data.fc === 'string' && data.fc.length <= 12) {
+                            var _fcrp = remotePlayers.get(data.peerId);
+                            if (_fcrp) _fcrp.fc = data.fc;
+                        }
                         if (isHost) {
                             dataConnections.forEach(function(c) {
                                 if (c.peer !== data.peerId && c.open) {
@@ -2820,11 +3679,46 @@
                         if (isHost && fromConn) relayToOthers(data, fromConn);
                         break;
                     case 'duel':
+                        if (data.to && data.to !== getFriendCode()) break;
                         if (typeof data.x !== 'number' || typeof data.z !== 'number') break;
                         if (duel.active) break;
                         beginDuel(data.x, data.z, data.name || '对手');
                         logOnline('⚔️ 收到单挑邀请，比拼开始！');
                         if (isHost && fromConn) relayToOthers(data, fromConn);
+                        break;
+                    case 'fr-req':
+                        /* 好友动作申请：单挑 / 对拼（定向给 to 指定的 ID） */
+                        if (isHost && fromConn) relayToOthers(data, fromConn);
+                        if (typeof data.from === 'string') updateFriendNick(data.from, data.name);
+                        if (data.to && data.to !== getFriendCode()) break;
+                        if (data.action === 'duel') {
+                            if (duel.active) { showMsg('单挑进行中，无法应战', 2500); break; }
+                            if (typeof data.x !== 'number' || typeof data.z !== 'number') break;
+                            /* 用与发起方相同的对称算法算出双方起点 */
+                            var _fdx = wrapDelta(data.x - player.x), _fdz = wrapDelta(data.z - player.z);
+                            var _fmx = player.x + _fdx * 0.5, _fmz = player.z + _fdz * 0.5;
+                            var _fba = Math.atan2(_fdx, _fdz);
+                            var _fsd = Math.random() < 0.5 ? 1 : -1;
+                            var _ftx = _fmx + Math.sin(_fba + _fsd * Math.PI / 2) * 420;
+                            var _ftz = _fmz + Math.cos(_fba + _fsd * Math.PI / 2) * 420;
+                            broadcastToPeers({ type: 'duel', x: _ftx, z: _ftz, to: data.from, name: data.name || '好友' });
+                            beginDuel(_ftx, _ftz, data.name || '好友');
+                            showMsg('⚔️ 应战！与 ' + (data.name || '好友') + ' 的1v1 单挑', 2800);
+                        } else if (data.action === 'ta-time' || data.action === 'ta-drift') {
+                            frStartTA(data.action === 'ta-time' ? 'time' : 'drift', data.from);
+                            showMsg('⚔️ ' + (data.name || '好友') + ' 发起' +
+                                (data.action === 'ta-time' ? '圈速' : '漂移') + '对拼！', 3200);
+                        }
+                        break;
+                    case 'fr-res':
+                        /* 对拼成绩回传 */
+                        if (isHost && fromConn) relayToOthers(data, fromConn);
+                        if (data.to && data.to !== getFriendCode()) break;
+                        if (typeof data.from === 'string') updateFriendNick(data.from, data.name);
+                        frTARes = (typeof data.t === 'number') ? data.t : null;
+                        if (frTA && frTA.done) frCompareTA();
+                        else showMsg('对手已完赛：' + (frTARes !== null ? frTARes.toFixed(1) + 's' : '未完成') +
+                            ' —— 等你冲线！', 3600);
                         break;
                     case 'duelState':
                         if (duel.active && typeof data.prog === 'number' && !duel.finished) {
@@ -2848,6 +3742,17 @@
             }
 
             function setupConnection(conn) {
+                /* 好友在线探测：立即应答 pong 并断开，不注册为玩家 */
+                if (conn.metadata && conn.metadata.probe) {
+                    conn.on('open', function() {
+                        try { conn.send(JSON.stringify({ type: 'pong' })); } catch (e) {}
+                        setTimeout(function() { try { conn.close(); } catch (e) {} }, 120);
+                    });
+                    conn.on('data', function() {});
+                    conn.on('error', function() {});
+                    conn.on('close', function() {});
+                    return;
+                }
                 conn.on('open', function() {
                     onlineConnected = true;
                     updateOnlineUI();
@@ -2857,12 +3762,20 @@
                             peerId: myPeerId,
                             level: player.level,
                             plate: SET.plate,
-                            color: player.customColor || player.color
+                            color: player.customColor || player.color,
+                            fc: getFriendCode()
                         }));
                     } catch (e) {}
                     if (isHost) dataConnections.push(conn);
                     if (isHost && gameActive) {
                         try { conn.send(JSON.stringify({ type: 'start', mode: gameMode, ranked: !!rankedMatch })); } catch (e) {}
+                    }
+                    /* 通过好友面板进入的房间：连接建立后补发待处理的单挑/对拼申请 */
+                    if (!isHost && frPending) {
+                        var _fp = frPending;
+                        setTimeout(function() {
+                            if (frPending === _fp) frDoAction(_fp.action, _fp.code, _fp.nick);
+                        }, 700);
                     }
                 });
                 conn.on('data', function(data) {
@@ -2907,7 +3820,10 @@
                     return;
                 }
                 if (peer) { try { peer.destroy(); } catch (e) {} }
-                myRoomId = generateRoomId();
+                /* 房间号优先用输入框（默认 = 自己的好友 ID，好友搜这个号即可加入） */
+                var _ridIn = String((document.getElementById('room-id-input') || {}).value || '')
+                    .trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
+                myRoomId = _ridIn || getFriendCode() || generateRoomId();
                 isHost = true;
                 myPeerId = 'forza-host-' + myRoomId;
 
@@ -3440,10 +4356,12 @@
                 }
             }
             var lastHitTree = null;
+            var lastHitRail = null;          // 本次碰撞命中的高速护栏段（可撞断）
             var treesFalling = [];
             var _treeDummy = null;
             function checkCollision(x, z) {
                 lastHitTree = null;
+                lastHitRail = null;
                 var cx = Math.floor(x / TREE_GRID_CELL), cz = Math.floor(z / TREE_GRID_CELL);
                 for (var gx = cx - 1; gx <= cx + 1; gx++) {
                     for (var gz = cz - 1; gz <= cz + 1; gz++) {
@@ -3481,6 +4399,27 @@
                     var ylx = ydx * yc - ydz * ys;
                     var ylz = ydx * ys + ydz * yc;
                     if (Math.abs(ylx) < yblk.w / 2 + 1.6 && Math.abs(ylz) < yblk.d / 2 + 1.6) return true;
+                }
+                /* 高速护栏：空间哈希查段，点到线段距离 < 1.8m 即撞上。
+                   撞断还是被挡住由 updatePlayerMovement 里的速度判定 */
+                if (railGridMap) {
+                    var rgx = Math.floor(x / RAIL_CELL), rgz = Math.floor(z / RAIL_CELL);
+                    for (var ggx = rgx - 1; ggx <= rgx + 1; ggx++) {
+                        for (var ggz = rgz - 1; ggz <= rgz + 1; ggz++) {
+                            var rarr = railGridMap[ggx + '|' + ggz];
+                            if (!rarr) continue;
+                            for (var ra = 0; ra < rarr.length; ra++) {
+                                var rsg = guardSegs[rarr[ra]];
+                                if (!rsg || rsg.broken) continue;
+                                var rdx = rsg.x2 - rsg.x1, rdz = rsg.z2 - rsg.z1;
+                                var rl2 = rdx * rdx + rdz * rdz;
+                                var rtt = rl2 > 0 ? ((x - rsg.x1) * rdx + (z - rsg.z1) * rdz) / rl2 : 0;
+                                if (rtt < 0) rtt = 0; else if (rtt > 1) rtt = 1;
+                                var rpx = rsg.x1 + rdx * rtt - x, rpz = rsg.z1 + rdz * rtt - z;
+                                if (rpx * rpx + rpz * rpz < 3.24) { lastHitRail = rsg; return true; }
+                            }
+                        }
+                    }
                 }
                 return false;
             }
@@ -3707,10 +4646,23 @@
                 var newZ = player.z + stepZ;
 
                 if (checkSweep(player.x, player.z, newX, newZ)) {
-                    /* 撞树：足够快时把可折断的树直接撞倒 */
                     var hitT = lastHitTree;
+                    var hitR = lastHitRail;
                     var spd0 = Math.abs(player.speed);
-                    if (hitT && hitT.breakable && !hitT.broken && spd0 > 11) {
+                    var brokeRail = false;
+                    if (hitR && !hitR.broken && spd0 > 13) {
+                        /* 撞开护栏：速度够快直接冲过去，该段护栏留下缺口 */
+                        hitR.broken = true;
+                        railBX = 1e18;                    /* 立即触发下帧重建，缺口马上消失 */
+                        brokeRail = true;
+                        player.speed *= 0.66;
+                        addShake(0.85);
+                        var rmx = (hitR.x1 + hitR.x2) * 0.5, rmz = (hitR.z1 + hitR.z2) * 0.5;
+                        spawnParticles(rmx, rmz, player.y + 1.0, 'dirt', 1.4);
+                        spawnParticles(rmx, rmz, player.y + 1.1, 'dirt', 1.2, 'spark');
+                        showMsg('🚧 撞开了护栏！', 900);
+                    } else if (hitT && hitT.breakable && !hitT.broken && spd0 > 11) {
+                        /* 撞树：足够快时把可折断的树直接撞倒 */
                         hitT.broken = true;
                         hitT.fallT = 0;
                         hitT.fallDir = Math.atan2(fx, fz) + (Math.random() - 0.5) * 0.7;
@@ -3720,14 +4672,19 @@
                         spawnParticles(hitT.x, hitT.z, (hitT.y || 0) + 2.4, 'grass', 1.6, 'spark');
                         spawnParticles(hitT.x, hitT.z, (hitT.y || 0) + 1.2, 'dirt', 1.1);
                         showMsg('🌳 撞断了树！', 900);
+                        newX = player.x;
+                        newZ = player.z;
+                        addShake(0.5);
+                        spawnParticles(player.x, player.z, player.y, player.currentTerrain, 0.8);
+                        spawnParticles(player.x, player.z, player.y + 0.5, player.currentTerrain, 1, 'spark');
                     } else {
                         player.speed *= 0.4;
+                        newX = player.x;
+                        newZ = player.z;
+                        addShake(0.5);
+                        spawnParticles(player.x, player.z, player.y, player.currentTerrain, 0.8);
+                        spawnParticles(player.x, player.z, player.y + 0.5, player.currentTerrain, 1, 'spark');
                     }
-                    newX = player.x;
-                    newZ = player.z;
-                    addShake(0.5);
-                    spawnParticles(player.x, player.z, player.y, player.currentTerrain, 0.8);
-                    spawnParticles(player.x, player.z, player.y + 0.5, player.currentTerrain, 1, 'spark');
                 }
 
                 player.x = newX;
@@ -4014,7 +4971,7 @@
                             var ddz = o.z - opp.z;
                             if (Math.sqrt(ddx * ddx + ddz * ddz) < 70) nearby.push(o);
                         }
-                        if (nearby.length > 0 && Math.random() < 0.28) {
+                        if (nearby.length > 0 && Math.random() < 0.16) {
                             var victim = nearby[Math.floor(Math.random() * nearby.length)];
                             victim.alive = false;
                             aliveCount--;
@@ -4026,7 +4983,7 @@
                             }
                         }
                         var apx0 = wrapDelta(player.x - opp.x), apz0 = wrapDelta(player.z - opp.z);
-                        if (apx0 * apx0 + apz0 * apz0 < 700 * 700 && Math.random() < 0.55) {
+                        if (apx0 * apx0 + apz0 * apz0 < 700 * 700 && Math.random() < 0.35) {
                             opp.aggressive = 26;
                         }
                     }
@@ -4291,6 +5248,51 @@
                 }
             }
 
+            /* 击败对手后的战利品二选一：夺取对方车（不管等级）/ 升一级车（更高一级），8 秒未选默认升一级 */
+            var lootTimer = null;
+            function openLootChoice(opp) {
+                var el = document.getElementById('loot-choice');
+                if (!el) return;
+                var oppLv = opp ? (opp.level || 1) : player.level;
+                document.getElementById('lc-opp').textContent = opp ? opp.name : '对手';
+                document.getElementById('lc-take-sub').textContent = 'Lv.' + oppLv +
+                    (oppLv < player.level ? '（低于当前）' : ' · 不管等级');
+                var upLv = Math.min(15, Math.max(player.level + 1, oppLv > player.level ? oppLv : player.level + 1));
+                document.getElementById('lc-up-sub').textContent = 'Lv.' + upLv + '（更高一级）';
+                el.classList.add('show');
+                if (lootTimer) clearTimeout(lootTimer);
+                lootTimer = setTimeout(function() { closeLootChoice('up'); }, 8000);
+                el.onclick = null;
+                document.getElementById('lc-take').onclick = function() {
+                    closeLootChoice('take', oppLv);
+                };
+                document.getElementById('lc-up').onclick = function() {
+                    closeLootChoice('up', upLv);
+                };
+            }
+            function closeLootChoice(kind, lv) {
+                var el = document.getElementById('loot-choice');
+                if (lootTimer) { clearTimeout(lootTimer); lootTimer = null; }
+                if (el) el.classList.remove('show');
+                if (kind === 'none') return;
+                if (kind === 'take') {
+                    applyLevel(lv || 1, 0);
+                    showMsg('🚗 夺取成功！驾驶 Lv.' + (lv || 1) + ' ' + getCarByLevel(lv || 1, 0).name, 2000);
+                    feedAdd('你 夺取了对方的 Lv.' + (lv || 1) + ' ' + getCarByLevel(lv || 1, 0).name, 'you');
+                    playSfx('levelup', 0.8);
+                } else {
+                    var newLv = Math.min(15, Math.max(player.level + 1, lv || 0));
+                    applyLevel(newLv, 0);
+                    showMsg('🏆 获胜! 升级至 Lv.' + newLv, 2000);
+                    feedAdd('你 升级至 Lv.' + newLv + ' ' + getCarByLevel(newLv, 0).name, 'you');
+                    playSfx('levelup', 0.7);
+                }
+            }
+
+            function hideLootChoice() {
+                closeLootChoice('none');
+            }
+
             function endH2H(playerWins) {
                 var opp = h2h.opponent;
                 h2h.active = false;
@@ -4307,9 +5309,8 @@
                         matchKills++;
                         feedAdd('你 淘汰了 ' + opp.name + '（+' + opp.level + ' 级车包）', 'you');
                     }
-                    var newLv = Math.min(15, Math.max(player.level + 1, opp ? opp.level : player.level));
-                    applyLevel(newLv, 0);
-                    showMsg('🏆 获胜! 升级至 Lv.' + newLv, 2000);
+                    /* 不再自动升级：屏幕下方弹出二选一——夺取对方车（不管等级）或升一级车（更高一级） */
+                    openLootChoice(opp);
                     checkGameEnd();
                 } else {
                     player.alive = false;
@@ -4421,12 +5422,36 @@
                     zone.stage++;
                     zone.stageTimer = 0;
                     zone.targetRadius = zone.radius * (0.55 + Math.random() * 0.1);
-                    zone.shrinkRate = Math.max(15, (zone.radius - zone.targetRadius) / (zone.stageDuration * 0.9));
+                    /* 缩圈速度减慢：给足转移时间（原为0.9 系数、下限15） */
+                    zone.shrinkRate = Math.max(9, (zone.radius - zone.targetRadius) / (zone.stageDuration * 1.7));
                     var maxOff = (zone.radius - zone.targetRadius) * 0.9;
                     zone.cx += (Math.random() - 0.5) * maxOff * 2;
                     zone.cz += (Math.random() - 0.5) * maxOff * 2;
                     showMsg('⚠️ 缩圈 第 ' + zone.stage + ' 阶段', 2000);
                     playSfx('thunder', 0.5);
+                    /* 每次缩圈刷新一批空投车包：越往后等级越高 */
+                    var _dn = 6;
+                    var _dlv = Math.min(14, 3 + zone.stage * 2);
+                    var _dplaced = 0;
+                    for (var _di = 0; _di < _dn; _di++) {
+                        var _da = Math.random() * Math.PI * 2;
+                        var _dr = zone.radius * (0.12 + Math.random() * 0.75);
+                        var _dx = zone.cx + Math.cos(_da) * _dr;
+                        var _dz = zone.cz + Math.sin(_da) * _dr;
+                        if (Math.abs(_dx) > 4300 || Math.abs(_dz) > 4300) continue;
+                        if (isOnMountain(_dx, _dz)) continue;
+                        if (Math.abs(_dz - riverCenterZ(_dx)) < 170) continue;
+                        drops.push({
+                            x: _dx, y: 0, z: _dz,
+                            level: Math.max(1, Math.min(20, _dlv + Math.floor(Math.random() * 3))),
+                            collected: false
+                        });
+                        _dplaced++;
+                    }
+                    if (_dplaced) {
+                        showMsg('📦 空投车包 ×' + _dplaced + ' 已投放！', 2600);
+                        feedAdd('📦 空投车包 ×' + _dplaced + ' 投放（Lv.' + _dlv + '+）');
+                    }
                 }
 
                 if (zone.radius > zone.targetRadius) {
@@ -4446,7 +5471,7 @@
                         player.alive = false;
                         gameActive = false;
                         gameFinished = true;
-                        showMsg('💥 圈外10秒淘汰...', 5000);
+                        showMsg('💥 圈外' + OUTSIDE_LIMIT + '秒淘汰...', 5000);
                         applyRankedResult(false, matchKills);
                     }
                 } else {
@@ -4469,7 +5494,7 @@
                     var ddx = o.x - zone.cx;
                     var ddz = o.z - zone.cz;
                     var d = Math.sqrt(ddx * ddx + ddz * ddz);
-                    if (d > zone.radius + 30 && Math.random() < 0.008) {
+                    if (d > zone.radius + 30 && Math.random() < 0.0035) {
                         o.alive = false;
                         aliveCount--;
                         updateAliveUI();
@@ -4553,8 +5578,40 @@
             }
 
             function updateCamera(dt) {
+                /* 淘汰之王开局动画：先高空垂直俯瞰，再缓速俯冲到追车视角 */
+                if (elimIntro.active) {
+                    var it = elimIntro.t;
+                    var itx = player.x - Math.sin(player.angle) * CAM_BACK;
+                    var itz = player.z - Math.cos(player.angle) * CAM_BACK;
+                    var ity = player.y + camHeightOffset;
+                    if (it <= ELIM_MAP_T) {
+                        camX = elimIntro.sx;
+                        camZ = elimIntro.sz;
+                        camY = 4300;
+                    } else {
+                        var iu = Math.min(1, (it - ELIM_MAP_T) / ELIM_DIVE_T);
+                        var ie = 1 - (1 - iu) * (1 - iu) * (1 - iu);
+                        camX = elimIntro.sx + (itx - elimIntro.sx) * ie;
+                        camZ = elimIntro.sz + (itz - elimIntro.sz) * ie;
+                        camY = 4300 + (ity - 4300) * ie;
+                    }
+                    var ig = groundH(camX, camZ) + 3.0;
+                    if (camY < ig) camY = ig;
+                    return;
+                }
                 var kFollow = 1 - Math.exp(-7.5 * dt);
                 var kRigid = 1 - Math.exp(-16 * dt);
+                /* 主页 / 结束画面：车辆环绕展示镜头，让主页背景里的 3D 车转起来 */
+                if (!gameActive) {
+                    window.__menuOrb = (window.__menuOrb || 0) + dt * 0.16;
+                    var orb = window.__menuOrb;
+                    camX = player.x + Math.sin(orb) * 10.5;
+                    camZ = player.z + Math.cos(orb) * 10.5;
+                    camY = player.y + 3.6;
+                    var og = groundH(camX, camZ) + 2.2;
+                    if (camY < og) camY = og;
+                    return;
+                }
                 if (camView === 0) {
                     var extraDist = player.airborne ? player.airborneTime * 2 : 0;
                     var back = CAM_BACK + extraDist;
@@ -4996,6 +6053,14 @@
                 var label = 'Lv.' + lv;
                 ctx.font = '700 ' + Math.max(9, Math.min(15, 11 * sc)) + 'px "Segoe UI", sans-serif';
                 var tw = ctx.measureText(label).width;
+                /* 路过车是否可夺取：淘汰之王模式下靠近到挑战距离即显示“可夺取” */
+                var seizable = gameMode === 'eliminator' && !h2h.active && !h2h.countdownActive &&
+                               screen.dist < 130 && player.speed > 8;
+                var seizeTxt = seizable ? '可夺取' : (screen.dist < 130 ? '正在接近…' : '');
+                if (seizeTxt) {
+                    ctx.font = '700 ' + Math.max(8, Math.min(12, 9.5 * sc)) + 'px "Segoe UI", sans-serif';
+                    tw = Math.max(tw, ctx.measureText(seizeTxt).width);
+                }
                 var bw = tw + 14;
                 var bh = 17;
                 ctx.fillStyle = 'rgba(0,0,0,0.62)';
@@ -5015,6 +6080,20 @@
                     ctx.fillRect(screen.x - hpw / 2, y + bh + 3, hpw, 4);
                     ctx.fillStyle = hp > 0.6 ? '#5ad85a' : hp > 0.3 ? '#ffcc33' : '#ff4444';
                     ctx.fillRect(screen.x - hpw / 2, y + bh + 3, hpw * Math.max(0, Math.min(1, hp)), 4);
+                }
+                if (seizeTxt) {
+                    var sy = y + bh + (hp !== null && hp !== undefined ? 11 : 3);
+                    ctx.font = '800 ' + Math.max(8, Math.min(12, 9.5 * sc)) + 'px "Segoe UI", sans-serif';
+                    var sw = ctx.measureText(seizeTxt).width + 12;
+                    ctx.fillStyle = seizable ? 'rgba(20,120,60,0.85)' : 'rgba(40,40,50,0.75)';
+                    ctx.beginPath();
+                    roundRect(ctx, screen.x - sw / 2, sy, sw, 15, 7);
+                    ctx.fill();
+                    ctx.strokeStyle = seizable ? '#5aff9a' : 'rgba(255,255,255,0.3)';
+                    ctx.lineWidth = 1.2;
+                    ctx.stroke();
+                    ctx.fillStyle = seizable ? '#c8ffdf' : 'rgba(255,255,255,0.65)';
+                    ctx.fillText(seizeTxt, screen.x, sy + 7.5);
                 }
                 ctx.textAlign = 'left';
                 ctx.textBaseline = 'alphabetic';
@@ -5692,6 +6771,25 @@
                 ctx.beginPath();
                 ctx.arc(screen.x, screen.y, r * 0.3, 0, Math.PI * 2);
                 ctx.fill();
+
+                /* 过杆点：在航点上叠加立柱 + 横杆，一眼看出要从杆下穿过 */
+                if (levelGoal && levelGoal.type === 'gate') {
+                    var gw = Math.max(14, r * 2.2);
+                    ctx.strokeStyle = '#e8eefc';
+                    ctx.lineWidth = Math.max(2, r * 0.28);
+                    ctx.beginPath();
+                    ctx.moveTo(screen.x - gw, screen.y + r * 1.7);
+                    ctx.lineTo(screen.x - gw, screen.y - r * 0.9);
+                    ctx.moveTo(screen.x + gw, screen.y + r * 1.7);
+                    ctx.lineTo(screen.x + gw, screen.y - r * 0.9);
+                    ctx.stroke();
+                    ctx.strokeStyle = '#ffd257';
+                    ctx.lineWidth = Math.max(3, r * 0.42);
+                    ctx.beginPath();
+                    ctx.moveTo(screen.x - gw, screen.y - r * 0.9);
+                    ctx.lineTo(screen.x + gw, screen.y - r * 0.9);
+                    ctx.stroke();
+                }
             }
 
             function drawCar3D(screen, color, isPlayer, isRemote, config) {
@@ -6599,8 +7697,8 @@
                     var zEdge = zone.radius - Math.sqrt(zdx2 * zdx2 + zdz2 * zdz2);
                     if (Math.abs(zEdge) < MM_RANGE * 1.35) {
                         var zc = toMap(zone.cx, zone.cz);
-                        ctx2.strokeStyle = 'rgba(255, 170, 0, 0.55)';
-                        ctx2.lineWidth = 2;
+                        ctx2.strokeStyle = 'rgba(176, 74, 255, 0.85)';
+                        ctx2.lineWidth = 2.5;
                         ctx2.beginPath();
                         ctx2.arc(zc.mx, zc.my, zone.radius * sc, 0, Math.PI * 2);
                         ctx2.stroke();
@@ -6686,18 +7784,26 @@
                 }
             }
 
-            var lastT = performance.now() / 1000;
+            var lastT = ((window.performance && performance.now) ? performance.now() : Date.now()) / 1000;
             var loopErrAt = 0;
 
             function loop() {
                 requestAnimationFrame(loop);
                 try {
-                    var now = performance.now() / 1000;
+                    var now = ((window.performance && performance.now) ? performance.now() : Date.now()) / 1000;
                     var dt = Math.min(0.08, now - lastT);
                     lastT = now;
                     perfTick();
 
                     if (gameActive) {
+                        if (elimIntro.active) {
+                            /* 开局动画期间冻结物理与 AI，只推进镜头与动画 */
+                            updateElimIntro(dt);
+                            updateParticles(dt);
+                            updateAudio();
+                            render(dt);
+                            return;
+                        }
                         if (h2h.countdownActive) {
                             updateH2HCountdown();
                             updateParticles(dt);
@@ -6735,6 +7841,8 @@
                 roads2: null, rd2Pos: null, rd2Col: null, rd2Uv: null, rd2Nr: null, rd2Idx: null,
                 zoneRing: null, zoneWall: null, zoneNext: null, cpRings: null,
                 player: null, pshadow: null, opps: [], remotes: [], drops: [], boards: [], blds: [],
+                railBeam: null, railPost: null, exitSigns: null, exitPost: null, bldSigns: null,
+                pedBody: null, pedHead: null, pedLeg: null,
                 trunk: null, leaf: [null, null, null]
             };
             var _v3 = null, _dummy = null;
@@ -6744,28 +7852,29 @@
             var LEAF_MAX = 2400;
 
             function makeGrainTexture() {
-                var c = document.createElement('canvas'); c.width = c.height = 256;
-                var g = c.getContext('2d', { willReadFrequently: true });
-                var s = document.createElement('canvas'); s.width = s.height = 64;
-                var sg = s.getContext('2d');
-                var simg = sg.createImageData(64, 64);
-                for (var i = 0; i < 64 * 64; i++) {
-                    var v = 214 + Math.random() * 34;
-                    simg.data[i * 4] = v; simg.data[i * 4 + 1] = v; simg.data[i * 4 + 2] = v; simg.data[i * 4 + 3] = 255;
+                /* 用类型数组直接生成颗粒噪声，不走 canvas getImageData：
+                   软件渲染环境里 256×256 的像素读回要近 1 秒，纯数组生成只要十几毫秒 */
+                var S = 256, N = 64, data = new Uint8Array(S * S * 4);
+                var base = new Float32Array(N * N), i;
+                for (i = 0; i < N * N; i++) base[i] = 214 + Math.random() * 34;
+                for (var y = 0; y < S; y++) {
+                    var fy = y * (N - 1) / (S - 1), y0 = fy | 0;
+                    var y1 = y0 + 1; if (y1 >= N) y1 = N - 1;
+                    var ty = fy - y0;
+                    for (var x = 0; x < S; x++) {
+                        var fx = x * (N - 1) / (S - 1), x0 = fx | 0;
+                        var x1 = x0 + 1; if (x1 >= N) x1 = N - 1;
+                        var tx = fx - x0;
+                        var v0 = base[y0 * N + x0] + (base[y0 * N + x1] - base[y0 * N + x0]) * tx;
+                        var v1 = base[y1 * N + x0] + (base[y1 * N + x1] - base[y1 * N + x0]) * tx;
+                        var v = v0 + (v1 - v0) * ty + (Math.random() - 0.5) * 12;
+                        if (v < 0) v = 0; else if (v > 255) v = 255;
+                        var b4 = (y * S + x) * 4, vi = v | 0;
+                        data[b4] = vi; data[b4 + 1] = vi; data[b4 + 2] = vi; data[b4 + 3] = 255;
+                    }
                 }
-                sg.putImageData(simg, 0, 0);
-                g.imageSmoothingEnabled = true;
-                g.drawImage(s, 0, 0, 256, 256);
-                var fimg = g.getImageData(0, 0, 256, 256);
-                for (var j = 0; j < 256 * 256; j++) {
-                    var nn = (Math.random() - 0.5) * 12;
-                    var b0 = j * 4;
-                    fimg.data[b0] = Math.max(0, Math.min(255, fimg.data[b0] + nn));
-                    fimg.data[b0 + 1] = Math.max(0, Math.min(255, fimg.data[b0 + 1] + nn));
-                    fimg.data[b0 + 2] = Math.max(0, Math.min(255, fimg.data[b0 + 2] + nn));
-                }
-                g.putImageData(fimg, 0, 0);
-                var t = new THREE.CanvasTexture(c);
+                var t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+                t.needsUpdate = true;
                 t.anisotropy = 8;
                 t.wrapS = t.wrapT = THREE.RepeatWrapping;
                 t.repeat.set(T3_SEG, T3_SEG);
@@ -6870,22 +7979,200 @@
             }
 
             function makeBillboardTexture(text, color) {
-                var c = document.createElement('canvas'); c.width = 256; c.height = 128;
+                var c = document.createElement('canvas'); c.width = 512; c.height = 256;
                 var g = c.getContext('2d');
+                /* 真实户外广告版式：照片感背景 + 品牌名 + 副标口号 + 底部信息条 */
                 var bgk = ((text.length + (color.charCodeAt(1) || 0)) % 2) ? 'banner_race' : 'confetti_party';
                 var bg = getTexImg(bgk);
                 if (bg) {
-                    g.drawImage(bg, 0, 0, 256, 128);
-                    g.fillStyle = 'rgba(10,14,22,0.42)'; g.fillRect(0, 0, 256, 128);
+                    g.drawImage(bg, 0, 0, 512, 256);
+                    var gr = g.createLinearGradient(0, 0, 0, 256);
+                    gr.addColorStop(0, 'rgba(8,12,20,0.30)');
+                    gr.addColorStop(0.55, 'rgba(8,12,20,0.52)');
+                    gr.addColorStop(1, 'rgba(8,12,20,0.82)');
+                    g.fillStyle = gr; g.fillRect(0, 0, 512, 256);
                 } else {
-                    g.fillStyle = '#141821'; g.fillRect(0, 0, 256, 128);
+                    var gr2 = g.createLinearGradient(0, 0, 512, 256);
+                    gr2.addColorStop(0, '#1b2436'); gr2.addColorStop(1, '#0d1118');
+                    g.fillStyle = gr2; g.fillRect(0, 0, 512, 256);
                 }
-                g.strokeStyle = color; g.lineWidth = 8; g.strokeRect(5, 5, 246, 118);
-                g.fillStyle = color;
-                g.font = 'bold 52px "Segoe UI", sans-serif';
+                /* 左侧品牌徽标圆 */
+                g.beginPath(); g.arc(74, 108, 46, 0, Math.PI * 2);
+                g.fillStyle = color; g.globalAlpha = 0.92; g.fill(); g.globalAlpha = 1;
+                g.fillStyle = '#ffffff';
+                g.font = 'bold 40px "Segoe UI", sans-serif';
                 g.textAlign = 'center'; g.textBaseline = 'middle';
-                g.fillText(text, 128, 66);
+                g.fillText(text.charAt(0), 74, 110);
+                /* 主标题：品牌名 */
+                g.textAlign = 'left';
+                g.fillStyle = '#ffffff';
+                g.font = 'bold 64px "Segoe UI", "Microsoft YaHei", sans-serif';
+                g.shadowColor = 'rgba(0,0,0,0.7)'; g.shadowBlur = 8;
+                g.fillText(text, 140, 96);
+                g.shadowBlur = 0;
+                /* 副标口号 */
+                g.fillStyle = color;
+                g.font = '600 30px "Segoe UI", "Microsoft YaHei", sans-serif';
+                g.fillText('驾驭 · 淘汰 · 加冕', 142, 148);
+                /* 底部信息条：模拟真实广告的地址/电话/二维码 */
+                g.fillStyle = 'rgba(255,255,255,0.16)';
+                g.fillRect(0, 214, 512, 42);
+                g.fillStyle = 'rgba(255,255,255,0.88)';
+                g.font = '500 20px "Segoe UI", "Microsoft YaHei", sans-serif';
+                g.fillText('www.horizon-fest.cn  ·  展位 A12  ·  400-880-1234', 24, 236);
+                /* 二维码占位 */
+                g.fillStyle = '#ffffff'; g.fillRect(452, 220, 30, 30);
+                g.fillStyle = '#111';
+                for (var q = 0; q < 9; q++) {
+                    var qx = 455 + (q % 3) * 9, qy = 223 + ((q / 3) | 0) * 9;
+                    if ((q * 7 + text.length) % 3) g.fillRect(qx, qy, 7, 7);
+                }
+                /* 外框：金属边框感 */
+                g.strokeStyle = 'rgba(230,235,240,0.85)'; g.lineWidth = 6;
+                g.strokeRect(3, 3, 506, 250);
+                g.strokeStyle = 'rgba(0,0,0,0.45)'; g.lineWidth = 2;
+                g.strokeRect(8, 8, 496, 240);
                 return new THREE.CanvasTexture(c);
+            }
+
+            /* ============================================================
+             *  招牌系统：图集（一张画布装下所有名字）+ 合并网格（一次画完）
+             *  用于楼面招牌（小区/商场/店铺）与高速出口牌，省 draw call。
+             * ============================================================ */
+            var RAIL_MAX = 2400;                 // 护栏横梁/立柱实例上限
+            var BLD_SIGN_NAMES = ['幸福里小区', '绿城花园', '万科城市花园', '保利中央公园',
+                '中海国际社区', '龙湖春天里', '环球中心', '市民图书馆',
+                '万象城', '万达广场', '大悦城', '环球港',
+                '星巴克咖啡', '麦当劳', '海底捞火锅', '优衣库'];
+            var BLD_SIGN_EN = ['XINGFULI GARDEN', 'GREENTOWN GARDEN', 'VANKE CITY', 'POLY CENTRAL PARK',
+                'COLLECTION INTERNATIONAL', 'LONGFOR SPRING', 'GLOBAL CENTER', 'CITY LIBRARY',
+                'MIXC PLAZA', 'WANDA PLAZA', 'JOY CITY', 'GRAND GATEWAY',
+                'STARBUCKS', 'McDONALD\'S', 'HAIDILAO HOTPOT', 'UNIQLO'];
+            var BLD_SIGN_PAL = ['#17518f', '#1a6b46', '#1d4e8a', '#27624a',
+                '#155a7a', '#1c5e8f', '#4a3a8a', '#0f6a5a',
+                '#a81f2d', '#b8410f', '#9a1c52', '#8a5a10',
+                '#0b6a3a', '#c8a20a', '#a82218', '#1a1a20'];
+
+            /* 画一张招牌图集：names 依次画进 cols 列的格子里（每格 512×128） */
+            function makeSignAtlas(names, cols, painter) {
+                var n = Math.min(names.length, cols * 8);          // 最多 8 行（画布高 ≤1024）
+                var rows = Math.max(1, Math.ceil(n / cols));
+                var CW = 512, CH = 128;
+                var c = document.createElement('canvas');
+                c.width = cols * CW; c.height = rows * CH;
+                var g = c.getContext('2d');
+                for (var i = 0; i < n; i++) {
+                    g.save();
+                    g.translate((i % cols) * CW, ((i / cols) | 0) * CH);
+                    painter(g, names[i], i, CW, CH);
+                    g.restore();
+                }
+                var t = new THREE.CanvasTexture(c);
+                t.needsUpdate = true;
+                t.anisotropy = 4;
+                return { tex: t, cols: cols, rows: rows, n: n };
+            }
+
+            /* 高速出口牌：绿底白边 + 地名 + 「出口 EXIT」+ 斜向箭头 */
+            function exitSignPaint(g, name, i, CW, CH) {
+                g.clearRect(0, 0, CW, CH);
+                var r = 12;
+                g.beginPath();
+                g.moveTo(r, 0); g.lineTo(CW - r, 0); g.quadraticCurveTo(CW, 0, CW, r);
+                g.lineTo(CW, CH - r); g.quadraticCurveTo(CW, CH, CW - r, CH);
+                g.lineTo(r, CH); g.quadraticCurveTo(0, CH, 0, CH - r);
+                g.lineTo(0, r); g.quadraticCurveTo(0, 0, r, 0); g.closePath();
+                var gr = g.createLinearGradient(0, 0, 0, CH);
+                gr.addColorStop(0, '#0a8a45'); gr.addColorStop(1, '#04602f');
+                g.fillStyle = gr; g.fill();
+                g.strokeStyle = '#ffffff'; g.lineWidth = 6; g.stroke();
+                g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 2;
+                g.strokeRect(13, 13, CW - 26, CH - 26);
+                g.fillStyle = '#ffffff'; g.textBaseline = 'middle'; g.textAlign = 'left';
+                g.font = 'bold 48px "Segoe UI", "Microsoft YaHei", sans-serif';
+                g.shadowColor = 'rgba(0,0,0,0.4)'; g.shadowBlur = 4;
+                g.fillText(name, 28, CH * 0.5);
+                g.shadowBlur = 0;
+                /* 右侧：分隔线 + 出口标识 + 斜向箭头 */
+                g.fillRect(CW - 178, 18, 3, CH - 36);
+                g.font = 'bold 27px "Segoe UI", "Microsoft YaHei", sans-serif';
+                g.fillText('出口 EXIT', CW - 162, 40);
+                g.strokeStyle = '#ffffff'; g.lineWidth = 8; g.lineCap = 'round'; g.lineJoin = 'round';
+                g.beginPath();
+                g.moveTo(CW - 152, 72); g.lineTo(CW - 66, 108);
+                g.stroke();
+                g.beginPath();                                   /* 箭头头部 */
+                g.moveTo(CW - 66, 108); g.lineTo(CW - 96, 104);
+                g.moveTo(CW - 66, 108); g.lineTo(CW - 70, 80);
+                g.stroke();
+            }
+
+            /* 楼面招牌：色块底 + 白字地名 + 英文小字（按序号取配色） */
+            function buildingSignPaint(g, name, i, CW, CH) {
+                g.clearRect(0, 0, CW, CH);
+                var base = BLD_SIGN_PAL[i % BLD_SIGN_PAL.length];
+                var r = 8;
+                g.beginPath();
+                g.moveTo(r, 0); g.lineTo(CW - r, 0); g.quadraticCurveTo(CW, 0, CW, r);
+                g.lineTo(CW, CH - r); g.quadraticCurveTo(CW, CH, CW - r, CH);
+                g.lineTo(r, CH); g.quadraticCurveTo(0, CH, 0, CH - r);
+                g.lineTo(0, r); g.quadraticCurveTo(0, 0, r, 0); g.closePath();
+                var gr = g.createLinearGradient(0, 0, 0, CH);
+                gr.addColorStop(0, base); gr.addColorStop(1, 'rgba(0,0,0,0.55)');
+                g.fillStyle = gr; g.fill();
+                g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = 4; g.stroke();
+                /* 左侧金色饰条 */
+                g.fillStyle = '#e8c86a'; g.fillRect(18, 16, 5, CH - 32);
+                g.fillStyle = '#ffffff'; g.textBaseline = 'middle'; g.textAlign = 'left';
+                g.font = 'bold 54px "Segoe UI", "Microsoft YaHei", sans-serif';
+                g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 5;
+                g.fillText(name, 36, 54);
+                g.shadowBlur = 0;
+                g.fillStyle = 'rgba(255,255,255,0.82)';
+                g.font = '500 21px "Segoe UI", sans-serif';
+                g.fillText(BLD_SIGN_EN[i % BLD_SIGN_EN.length], 38, 100);
+            }
+
+            /* 把一批四边形（含图集格子号）合并成单个网格，一次绘制 */
+            function buildSignQuadMesh(list, atlas) {
+                if (!list || !list.length || !atlas) return null;
+                var n = list.length;
+                var pos = new Float32Array(n * 12);
+                var uv = new Float32Array(n * 8);
+                var idx = new Uint16Array(n * 6);
+                var uW = 1 / atlas.cols, vH = 1 / atlas.rows;
+                for (var i = 0; i < n; i++) {
+                    var e = list[i];
+                    var cs = Math.cos(e.ry), sn = Math.sin(e.ry);
+                    var lx = cs, lz = -sn;                    /* 牌面横向（rotation.y=ry 后的局部 +X） */
+                    var hw = e.w * 0.5, hh = e.h * 0.5;
+                    var col = e.cell % atlas.cols, row = ((e.cell / atlas.cols) | 0) % atlas.rows;
+                    var u0 = col * uW, u1 = u0 + uW;
+                    var v1 = 1 - row * vH, v0 = v1 - vH;
+                    var o = i * 4;
+                    /* 四角：左上 / 右上 / 左下 / 右下（画布行 0 在顶部 → 对应 v1） */
+                    pos[o * 3] = e.x - lx * hw; pos[o * 3 + 1] = e.y + hh; pos[o * 3 + 2] = e.z - lz * hw;
+                    pos[o * 3 + 3] = e.x + lx * hw; pos[o * 3 + 4] = e.y + hh; pos[o * 3 + 5] = e.z + lz * hw;
+                    pos[o * 3 + 6] = e.x - lx * hw; pos[o * 3 + 7] = e.y - hh; pos[o * 3 + 8] = e.z - lz * hw;
+                    pos[o * 3 + 9] = e.x + lx * hw; pos[o * 3 + 10] = e.y - hh; pos[o * 3 + 11] = e.z + lz * hw;
+                    uv[o * 2] = u0; uv[o * 2 + 1] = v1;
+                    uv[o * 2 + 2] = u1; uv[o * 2 + 3] = v1;
+                    uv[o * 2 + 4] = u0; uv[o * 2 + 5] = v0;
+                    uv[o * 2 + 6] = u1; uv[o * 2 + 7] = v0;
+                    var b = i * 6;
+                    idx[b] = o; idx[b + 1] = o + 1; idx[b + 2] = o + 2;
+                    idx[b + 3] = o + 2; idx[b + 4] = o + 1; idx[b + 5] = o + 3;
+                }
+                var g = new THREE.BufferGeometry();
+                g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+                g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+                g.setIndex(new THREE.BufferAttribute(idx, 1));
+                g.computeBoundingSphere();
+                var m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+                    map: atlas.tex, side: THREE.DoubleSide, alphaTest: 0.4, fog: true
+                }));
+                m.matrixAutoUpdate = false; m.updateMatrix();
+                return m;
             }
             function refreshBillboardTextures() {
                 try {
@@ -7567,32 +8854,33 @@
                 });
                 var spokeGeo = rimGeoFor(st.rimStyle);
                 var wx = bw * 0.5, wz = bl * 0.31;
+                /* 每个车轮打包成一个 Group：轮胎/轮毂/刹车盘/卡钳整体升降，
+                   避免各部件分别取不同轮高偏移导致转弯时轮子“分家”一高一低 */
                 var wheelMeshes = [];
                 for (var i = 0; i < 4; i++) {
                     var wpx = i < 2 ? wx : -wx, wpz = i % 2 ? wz : -wz;
                     var isRear = wpz < 0;
+                    var wgrp = new THREE.Group();
                     var tire = new THREE.Mesh(carCylGeo(), tireMat);
                     tire.rotation.z = Math.PI / 2;
                     tire.scale.set(wr, wr * 0.82 * (isRear && st.rearWide ? 1.18 : 1), wr);
                     tire.position.set(wpx, wr, wpz);
-                    grp.add(tire);
-                    wheelMeshes.push(tire);
+                    wgrp.add(tire);
                     var rim = new THREE.Mesh(spokeGeo, rimMat);
                     rim.scale.set(wr * 1.3, wr * 1.3, wr * 1.3);
                     rim.position.set(wpx + (i < 2 ? 1 : -1) * wr * 0.06, wr, wpz);
-                    grp.add(rim);
-                    wheelMeshes.push(rim);
+                    wgrp.add(rim);
                     var bdisc = new THREE.Mesh(carCylGeo(), discMat);
                     bdisc.rotation.z = Math.PI / 2;
                     bdisc.scale.set(wr * 0.1, wr * 0.62, wr * 0.62);
                     bdisc.position.set(wpx + (i < 2 ? 1 : -1) * -wr * 0.1, wr, wpz);
-                    grp.add(bdisc);
-                    wheelMeshes.push(bdisc);
+                    wgrp.add(bdisc);
                     var cal = new THREE.Mesh(carBoxGeo(), calMat);
                     cal.scale.set(wr * 0.16, wr * 0.34, wr * 0.2);
                     cal.position.set(wpx + (i < 2 ? 1 : -1) * -wr * 0.12, wr + wr * 0.3, wpz - wr * 0.42);
-                    grp.add(cal);
-                    wheelMeshes.push(cal);
+                    wgrp.add(cal);
+                    grp.add(wgrp);
+                    wheelMeshes.push(wgrp);
                     var arch = new THREE.Mesh(carBoxGeo(), carMat('arch', function() {
                         return new THREE.MeshStandardMaterial({ color: 0x14161a, metalness: 0.2, roughness: 0.8 });
                     }));
@@ -7834,7 +9122,7 @@
                 grp.add(bodyGrp);
                 grp.userData.body = bodyGrp;
                 grp.userData.wheels = wheelMeshes;
-                grp.userData.wheelY0 = wr;
+                grp.userData.wheelY0 = 0;   /* 车轮已打包成 Group，组内部件自带初始高度，组偏移从 0 起算 */
                 grp.traverse(function(n) { if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; } });
                 return grp;
             }
@@ -9015,6 +10303,26 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
 
             function initThree() {
                 if (!window.THREE) { showWebGLRequired('three.js 未加载'); return false; }
+                /* 能力探测推迟到此处：不阻塞首屏进度，且探测上下文紧邻渲染器创建
+                   （软件渲染下闲置过久的上下文会被回收，首用反而更慢） */
+                if (!window.__GL_PROBED) {
+                    window.__GL_PROBED = true;
+                    if (location.search.indexOf('soft=1') < 0) {
+                        try {
+                            var _pcv0 = document.createElement('canvas');
+                            _pcv0.width = 16; _pcv0.height = 16;
+                            /* 属性与渲染器一致，探测结果直接复用，省掉第二次创建上下文；
+                               注意不要带 powerPreference:'high-performance' —— 首次调用会
+                               触发 GPU 适配器枚举，软件渲染下要多花 1~9 秒 */
+                            var _pattr0 = { antialias: false, alpha: false, stencil: false, depth: true };
+                            var _pctx0 = _pcv0.getContext('webgl2', _pattr0) || _pcv0.getContext('webgl', _pattr0);
+                            if (_pctx0) {
+                                window.__USE_GL = true;
+                                window.__GL_PROBE = { canvas: _pcv0, context: _pctx0 };
+                            }
+                        } catch (eP0) { window.__USE_GL = false; window.__GL_PROBE = null; }
+                    }
+                }
                 var _m3t = fhNow(), _m3n = function (n) { var t = fhNow(); if (window.__loadSteps) window.__loadSteps.push(['3D·' + n, Math.round(t - _m3t)]); _m3t = t; };
                 try {
                     threeScene = new THREE.Scene();
@@ -9108,9 +10416,9 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                     T3.roads2.receiveShadow = true;
                     threeScene.add(T3.roads2);
 
-                    T3.zoneRing = makeZoneRing(0xff8a1e, 0.85, 0.94, 1.0);
+                    T3.zoneRing = makeZoneRing(0xb04aff, 0.85, 0.94, 1.0);
                     T3.zoneNext = makeZoneRing(0xffffff, 0.5, 0.965, 1.0);
-                    T3.zoneWall = makeZoneWall(0xff5a2a);
+                    T3.zoneWall = makeZoneWall(0xa832ff);
                     threeScene.add(T3.zoneRing); threeScene.add(T3.zoneNext); threeScene.add(T3.zoneWall);
                     T3.cpRings = [];
                     for (var cri = 0; cri < 6; cri++) {
@@ -9251,6 +10559,38 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         T3.grass.count = 0;
                         threeScene.add(T3.grass);
 
+                        /* 野花：贴图上画茎+花瓣，实例色给花瓣上色，零星点缀在草丛里 */
+                        function makeFlowerTex() {
+                            var c = document.createElement('canvas');
+                            c.width = c.height = 64;
+                            var g = c.getContext('2d');
+                            g.clearRect(0, 0, 64, 64);
+                            g.strokeStyle = '#3f7a2e'; g.lineWidth = 3;
+                            g.beginPath(); g.moveTo(32, 64); g.quadraticCurveTo(30, 44, 32, 32); g.stroke();
+                            g.fillStyle = '#ffffff';
+                            for (var a = 0; a < 6; a++) {
+                                var an = a * Math.PI / 3;
+                                g.beginPath();
+                                g.ellipse(32 + Math.cos(an) * 9, 24 + Math.sin(an) * 9, 7, 7, an, 0, Math.PI * 2);
+                                g.fill();
+                            }
+                            g.fillStyle = '#ffd23a';
+                            g.beginPath(); g.arc(32, 24, 7, 0, Math.PI * 2); g.fill();
+                            var t = new THREE.CanvasTexture(c);
+                            t.needsUpdate = true;
+                            return t;
+                        }
+                        var FLOWER_MAX = 420;
+                        var fg = new THREE.PlaneGeometry(1, 1);
+                        fg.translate(0, 0.5, 0);
+                        T3.flower = new THREE.InstancedMesh(fg,
+                            new THREE.MeshLambertMaterial({ map: makeFlowerTex(), alphaTest: 0.4,
+                                side: THREE.DoubleSide, transparent: false }), FLOWER_MAX);
+                        T3.flower.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(FLOWER_MAX * 3).fill(1), 3);
+                        T3.flower.frustumCulled = false;
+                        T3.flower.count = 0;
+                        threeScene.add(T3.flower);
+
                         /* 坡地碎石：山体与陡坡上散落的石头 */
                         var rg = new THREE.TetrahedronGeometry(0.5, 0);
                         T3.rock = new THREE.InstancedMesh(rg,
@@ -9272,6 +10612,9 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                     var roofDetMat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
                     var roofDets = [];
                     var _rdDummy = new THREE.Object3D();
+                    /* 楼面招牌：先收集四边形，循环结束后合并成一个网格 */
+                    var bSignQuads = [];
+                    var bldSignAtlas = makeSignAtlas(BLD_SIGN_NAMES, 4, buildingSignPaint);
                     function pushRoofDet(x, y, z, ry, sx, sy, sz, col) {
                         _rdDummy.position.set(x, y, z);
                         _rdDummy.rotation.set(0, ry || 0, 0);
@@ -9300,6 +10643,24 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         pushRoofDet(b.x + dOx * (b.d * 0.5 + 0.42), b.y + plinthH + 1.15,
                                     b.z + dOz * (b.d * 0.5 + 0.42), b.rot || 0,
                                     Math.min(2.4, b.w * 0.3), 2.3, 0.16, '#39291f');
+                        /* 楼面招牌：按楼的体量选 小区 / 商场 / 沿街店铺 名（贴在大门上方） */
+                        if (b.h >= 6.5) {
+                            var sCell;
+                            if ((b.h >= 24 && b.w >= 16) || (b.style === 'warehouse' && b.w >= 30)) {
+                                sCell = 8 + (((b.seed || 0) | 0) % 4);           /* 商场 */
+                            } else if (b.h >= 13) {
+                                sCell = ((((b.seed || 0) | 0) + bi) % 8);         /* 小区 / 公共建筑 */
+                            } else {
+                                sCell = 12 + ((((b.seed || 0) | 0) + (bi >> 1)) % 4); /* 沿街店铺 */
+                            }
+                            bSignQuads.push({
+                                x: b.x + dOx * (b.d * 0.5 + 0.14),
+                                y: b.y + Math.min(b.h - 1.5, plinthH + 4.4),
+                                z: b.z + dOz * (b.d * 0.5 + 0.14),
+                                w: Math.min(b.w * 0.84, 15), h: 2.6,
+                                ry: b.rot || 0, cell: sCell
+                            });
+                        }
                         var rmat = new THREE.MeshLambertMaterial({ color: new THREE.Color(b.roofColor || '#555555') });
                         var pitched = (b.style === 'house' || b.style === 'villa');
                         var roof;
@@ -9344,6 +10705,9 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         threeScene.add(roof);
                         T3.blds.push(roof);
                     }
+                    /* 楼面招牌合并网格：小区 / 商场 / 店铺一次画完 */
+                    var _bsMesh = buildSignQuadMesh(bSignQuads, bldSignAtlas);
+                    if (_bsMesh) { threeScene.add(_bsMesh); T3.bldSigns = _bsMesh; }
                     _m3n('建筑');
                     if (roofDets.length) {
                         T3.roofDet = new THREE.InstancedMesh(roofDetGeo, roofDetMat, roofDets.length);
@@ -9415,6 +10779,80 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         T3.boards.push(post);
                     }
 
+                    /* ==================== 高速护栏实例网格 ====================
+                       段数据 guardSegs 在路网生成时算好；几何按相机邻近
+                       在 rebuildGuardrails() 里填充（横梁 + 立柱，可撞断） */
+                    (function () {
+                        function colBoxGeo() {
+                            var g = new THREE.BoxGeometry(1, 1, 1);
+                            var p = g.attributes.position;
+                            g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(1), 3));
+                            return g;
+                        }
+                        var rmat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+                        T3.railBeam = new THREE.InstancedMesh(colBoxGeo(), rmat, RAIL_MAX);
+                        T3.railBeam.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(RAIL_MAX * 3).fill(1), 3);
+                        T3.railBeam.frustumCulled = false; T3.railBeam.count = 0;
+                        threeScene.add(T3.railBeam);
+                        T3.railPost = new THREE.InstancedMesh(colBoxGeo(), rmat, RAIL_MAX);
+                        T3.railPost.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(RAIL_MAX * 3).fill(1), 3);
+                        T3.railPost.frustumCulled = false; T3.railPost.count = 0;
+                        threeScene.add(T3.railPost);
+                    })();
+
+                    /* ==================== 高速出口牌 ====================
+                       绿底白字双面（一面写起点镇、一面写终点镇），合并成单网格；
+                       每块牌两根立柱走实例化 */
+                    if (exitSigns.length) {
+                        var _exNames = [];
+                        for (var _ti = 0; _ti < roadTowns.length && _ti < 32; _ti++) {
+                            _exNames.push(roadTowns[_ti].name || ('出口' + (_ti + 1)));
+                        }
+                        var exAtlas = makeSignAtlas(_exNames, 4, exitSignPaint);
+                        var _exN = exAtlas.n || 1;
+                        var exQuads = [];
+                        for (var _esi = 0; _esi < exitSigns.length; _esi++) {
+                            var _es = exitSigns[_esi];
+                            var _esY = getTerrainHeight(_es.x, _es.z) + 4.6;
+                            var _ryA = Math.atan2(_es.ux, _es.uz);      /* 法线朝 +切向：面向 A 镇方向来车 */
+                            var _ryB = Math.atan2(-_es.ux, -_es.uz);
+                            exQuads.push({ x: _es.x + _es.ux * 0.07, y: _esY, z: _es.z + _es.uz * 0.07,
+                                           w: 7.2, h: 3.4, ry: _ryA, cell: _es.a % _exN });
+                            exQuads.push({ x: _es.x - _es.ux * 0.07, y: _esY, z: _es.z - _es.uz * 0.07,
+                                           w: 7.2, h: 3.4, ry: _ryB, cell: _es.b % _exN });
+                        }
+                        var exMesh = buildSignQuadMesh(exQuads, exAtlas);
+                        if (exMesh) { threeScene.add(exMesh); T3.exitSigns = exMesh; }
+                        /* 立柱：从地面撑到牌底 */
+                        var exPostGeo = new THREE.BoxGeometry(1, 1, 1);
+                        exPostGeo.setAttribute('color', new THREE.BufferAttribute(
+                            new Float32Array(exPostGeo.attributes.position.count * 3).fill(1), 3));
+                        var exPostN = exitSigns.length * 2;
+                        T3.exitPost = new THREE.InstancedMesh(exPostGeo,
+                            new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }), exPostN);
+                        T3.exitPost.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(exPostN * 3).fill(1), 3);
+                        T3.exitPost.frustumCulled = false;
+                        var _epd = new THREE.Object3D(), _epc = new THREE.Color();
+                        for (var _epi = 0; _epi < exitSigns.length; _epi++) {
+                            var _eps = exitSigns[_epi];
+                            var _egy = getTerrainHeight(_eps.x, _eps.z);
+                            var _elry = Math.atan2(_eps.ux, _eps.uz);
+                            var _elx = Math.cos(_elry), _elz = -Math.sin(_elry);   /* 牌面横向 */
+                            for (var _esd = -1; _esd <= 1; _esd += 2) {
+                                _epd.position.set(_eps.x + _elx * 3.0 * _esd, _egy + 1.45, _eps.z + _elz * 3.0 * _esd);
+                                _epd.rotation.set(0, 0, 0);
+                                _epd.scale.set(0.17, 2.9, 0.17);
+                                _epd.updateMatrix();
+                                var _epi2 = _epi * 2 + (_esd + 1) / 2;
+                                T3.exitPost.setMatrixAt(_epi2, _epd.matrix);
+                                T3.exitPost.setColorAt(_epi2, _epc.setRGB(0.52, 0.55, 0.58));
+                            }
+                        }
+                        T3.exitPost.instanceMatrix.needsUpdate = true;
+                        if (T3.exitPost.instanceColor) T3.exitPost.instanceColor.needsUpdate = true;
+                        threeScene.add(T3.exitPost);
+                    }
+
                     var _eqSkin = (typeof career !== 'undefined' && career.equippedSkin) ? skinById(career.equippedSkin) : null;
                     var _pColor = _eqSkin ? _eqSkin.color : (player.customColor || player.color);
                     var _pPattern = _eqSkin ? (_eqSkin.pattern === undefined ? null : _eqSkin.pattern) : undefined;
@@ -9457,9 +10895,30 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                     threeRenderer = null;
                     try {
                         if (window.__USE_GL) {
-                            threeRenderer = new THREE.WebGLRenderer({ canvas: glc, antialias: false, alpha: false, stencil: false, depth: true, powerPreference: 'high-performance' });
+                            var _gp0 = window.__GL_PROBE;
+                            if (_gp0 && _gp0.context) {
+                                /* 复用能力探测时创建的上下文：探测画布顶替 #gl-canvas，
+                                   避免二次创建上下文（软件渲染下要多花数秒） */
+                                if (glc && glc.parentNode) {
+                                    _gp0.canvas.id = 'gl-canvas';
+                                    glc.parentNode.replaceChild(_gp0.canvas, glc);
+                                }
+                                glc = _gp0.canvas;
+                                threeRenderer = new THREE.WebGLRenderer({ canvas: glc, context: _gp0.context, antialias: false, alpha: false, stencil: false, depth: true, powerPreference: 'high-performance' });
+                            } else {
+                                threeRenderer = new THREE.WebGLRenderer({ canvas: glc, antialias: false, alpha: false, stencil: false, depth: true, powerPreference: 'high-performance' });
+                            }
                         }
-                    } catch (eGL) { threeRenderer = null; window.__USE_GL = false; }
+                    } catch (eGL) {
+                        threeRenderer = null; window.__USE_GL = false; window.__GL_PROBE = null;
+                        /* 探测画布已占用 WebGL 上下文，软光栅化需要一张全新画布 */
+                        if (glc && glc.parentNode) {
+                            var _fc0 = document.createElement('canvas');
+                            _fc0.id = 'gl-canvas';
+                            glc.parentNode.replaceChild(_fc0, glc);
+                            glc = _fc0;
+                        }
+                    }
                     if (!threeRenderer) { window.__USE_GL = false; threeRenderer = createSoftRenderer(glc); }
                     if (window.__USE_GL) {
                         /* 与软件光栅化器保持相同内部分辨率：scale = 0.55 * dpr + 0.30 */
@@ -9659,6 +11118,24 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 }
                 var pos = B.pos, col = B.col, uv = B.uv, nr = B.nr, idx = B.idx;
                 var vi = B.vi, ii = B.ii;
+                /* 先算每个子四边形的“中心凸起”抬升量，再取相邻四边形的最大值给共享顶点，
+                   保证同一顶点在所有相邻面片上抬升一致——消除路面一块一块的错台接缝 */
+                var bulge = null;
+                if (nx * nz > 1) {
+                    bulge = new Float32Array(nx * nz);
+                    for (var bgx = 0; bgx < nx; bgx++) {
+                        var bx0 = xa + lenX * bgx / nx, bx1 = xa + lenX * (bgx + 1) / nx;
+                        for (var bgz = 0; bgz < nz; bgz++) {
+                            var bz0 = za + lenZ * bgz / nz, bz1 = za + lenZ * (bgz + 1) / nz;
+                            var bhq0 = groundH(bx0, bz0), bhq1 = groundH(bx1, bz0),
+                                bhq2 = groundH(bx1, bz1), bhq3 = groundH(bx0, bz1);
+                            var bface = (bhq0 + bhq1 + bhq2 + bhq3) * 0.25;
+                            var bb = groundH((bx0 + bx1) * 0.5, (bz0 + bz1) * 0.5) - bface;
+                            if (bb < 0) bb = 0; else if (bb > 1.32) bb = 1.32;
+                            bulge[bgx * nz + bgz] = bb;
+                        }
+                    }
+                }
                 for (var gx = 0; gx < nx; gx++) {
                     var qx0 = xa + lenX * gx / nx, qx1 = xa + lenX * (gx + 1) / nx;
                     for (var gz = 0; gz < nz; gz++) {
@@ -9667,16 +11144,27 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                             groundH(qx0, qz0), groundH(qx1, qz0),
                             groundH(qx1, qz1), groundH(qx0, qz1)
                         ];
-                        var faceC = (hq[0] + hq[1] + hq[2] + hq[3]) * 0.25;
-                        var need = groundH((qx0 + qx1) * 0.5, (qz0 + qz1) * 0.5) - faceC + 0.18;
-                        if (need < 0.18) need = 0.18; else if (need > 1.5) need = 1.5;
+                        /* 顶点抬升 = 0.18 + 相邻子面凸起的最大值（与位置连续，无错台） */
+                        var need = 0.18;
+                        if (bulge) {
+                            for (var ax2 = gx - 1; ax2 <= gx; ax2++) {
+                                if (ax2 < 0) continue;
+                                for (var az2 = gz - 1; az2 <= gz; az2++) {
+                                    if (az2 < 0) continue;
+                                    var bv = bulge[ax2 * nz + az2];
+                                    if (bv > need - 0.18) need = 0.18 + bv;
+                                }
+                            }
+                        }
                         var cw = [[qx0, qz0], [qx1, qz0], [qx1, qz1], [qx0, qz1]];
                         var base = vi;
                         for (var k = 0; k < 4; k++) {
                             var wx = cw[k][0], wz = cw[k][1];
                             var hc = hq[k];
                             var sh = roadShadeAt(wx, wz, hc);
-                            var mo = 1 + (noiseHash(fa * 7 + 3, (zb | 0) + k * 13) - 0.5) * 0.07;
+                            /* 亮度改为世界坐标平滑噪声：之前按“矩形块”独立取随机，
+                               相邻矩形明暗跳变，路面看起来一段一段像补丁 */
+                            var mo = 1 + (fbm(wx * 0.012, wz * 0.012, 1) - 0.5) * 0.09;
                             var cv = Math.min(1, sh * mo);
                             pos[vi * 3] = wx;
                             pos[vi * 3 + 1] = hc + need;
@@ -9775,6 +11263,7 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 tCentX = cx; tCentZ = cz;
                 var pos = T3.tPos.array, col = T3.tCol.array;
                 var n = T3_SEG + 1;
+                var wIdx = [], wPos = [], wBase = [];   /* 水面顶点收集，供流动动画使用 */
                 var sx = sunDir.x, sy = sunDir.y, sz = sunDir.z, lm = lightMul;
                 for (var j = 0; j < n; j++) {
                     var lz = -T3_SIZE / 2 + j * T3_STEP;
@@ -9809,13 +11298,43 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         col[idx] = Math.min(1, (cc[0] / 255) * shade * mo);
                         col[idx + 1] = Math.min(1, (cc[1] / 255) * shade * mo);
                         col[idx + 2] = Math.min(1, (cc[2] / 255) * shade * mo);
+                        if (getTerrainType(wx, wz) === 'water') {
+                            wIdx.push(idx);
+                            wPos.push(wx, wz);
+                            wBase.push(col[idx], col[idx + 1], col[idx + 2]);
+                        }
                     }
                 }
+                T3.wIdx = wIdx; T3.wPos = wPos; T3.wBase = wBase;
                 T3.tGeo.attributes.position.needsUpdate = true;
                 T3.tGeo.attributes.color.needsUpdate = true;
                 T3.tGeo.computeVertexNormals();
                 T3.terrain.position.set(cx, 0, cz);
                 rebuildRoads(cx, cz);
+            }
+
+            /* 河流/水面流动动画：按时间推移调制水面顶点颜色，形成顺流波纹（两条路径都走这里） */
+            var _wfLast = 0;
+            function animateWater(now) {
+                if (!T3 || !T3.wIdx || !T3.wIdx.length || !T3.tCol) return;
+                if (now - _wfLast < 120) return;   /* 限频：120ms 一帧足够肉眼看出流动 */
+                _wfLast = now;
+                var t = now * 0.001;
+                var col = T3.tCol.array;
+                var idx = T3.wIdx, pos = T3.wPos, base = T3.wBase;
+                for (var i = 0; i < idx.length; i++) {
+                    var vi = idx[i];
+                    var wx = pos[i * 2], wz = pos[i * 2 + 1];
+                    /* 沿世界 Z 方向推进的双叠加波：亮暗交替模拟水流 */
+                    var w = Math.sin(wz * 0.11 - t * 2.1 + wx * 0.03) * 0.5 +
+                            Math.sin(wz * 0.043 - t * 1.15 - wx * 0.05) * 0.5;
+                    var k = 1 + w * 0.24;
+                    var r = base[i * 3] * k, g = base[i * 3 + 1] * k + w * 0.03, b = base[i * 3 + 2] * k + w * 0.06;
+                    col[vi] = r > 1 ? 1 : r;
+                    col[vi + 1] = g > 1 ? 1 : (g < 0 ? 0 : g);
+                    col[vi + 2] = b > 1 ? 1 : b;
+                }
+                T3.tGeo.attributes.color.needsUpdate = true;
             }
 
             var leafBase = null;
@@ -9969,14 +11488,53 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
             /* ==================== 地表覆盖：立体草 / 麦田 ====================
                草叶与麦穗贴着地形成片生长，让地面不再是单色色块；
                靠近车轮的会伏倒并向两侧分开，离开后慢慢回弹。 */
-            var COVER_MAX = 13000;
+            var COVER_MAX = 18000;
             var ROCK_MAX = 300;
             var rockN = 0, rockBX = 1e9, rockBZ = 1e9;
             var coverN = 0, covBX = 1e9, covBZ = 1e9;
             var coverX = null, coverY = null, coverZ = null, coverSc = null;
             var coverRot = null, coverFlat = null, coverOx = null, coverOz = null;
             var coverTx = null, coverTz = null;
+            var coverPerm = null;      /* 1 = 车轮压出的持久草径，不再回弹 */
             var _covDummy = null;
+            /* 车轮压过的草径：位置持久记录，重新铺草时按它把草压弯，
+               这样开过去之后会留下一道明显的草痕，而不是几秒就弹回 */
+            var grassTrail = [];
+            var _gtLastX = 1e9, _gtLastZ = 1e9;
+            function recordGrassTrail() {
+                if (player.currentTerrain !== 'grass' && player.currentTerrain !== 'hill' &&
+                    player.currentTerrain !== 'plateau') return;
+                var sp = Math.abs(player.speed);
+                if (sp < 4) return;
+                var dx = player.x - _gtLastX, dz = player.z - _gtLastZ;
+                if (dx * dx + dz * dz < 9) return;      /* 每 3 米记一个点 */
+                _gtLastX = player.x; _gtLastZ = player.z;
+                grassTrail.push(player.x, player.z);
+                if (grassTrail.length > 900) grassTrail.splice(0, grassTrail.length - 900);
+            }
+            /* 把草径点按 8 米网格分桶，铺草时只查附近 9 个格子 */
+            function buildTrailGrid() {
+                var m = {};
+                for (var t = 0; t < grassTrail.length; t += 2) {
+                    var k = Math.floor(grassTrail[t] / 8) * 4096 + Math.floor(grassTrail[t + 1] / 8);
+                    (m[k] || (m[k] = [])).push(grassTrail[t], grassTrail[t + 1]);
+                }
+                return m;
+            }
+            function trailNear(grid, x, z, r2) {
+                var cx = Math.floor(x / 8), cz = Math.floor(z / 8);
+                for (var a = -1; a <= 1; a++) {
+                    for (var b = -1; b <= 1; b++) {
+                        var arr = grid[(cx + a) * 4096 + (cz + b)];
+                        if (!arr) continue;
+                        for (var t = 0; t < arr.length; t += 2) {
+                            var dx = arr[t] - x, dz = arr[t + 1] - z;
+                            if (dx * dx + dz * dz < r2) return true;
+                        }
+                    }
+                }
+                return false;
+            }
 
             function rebuildCover() {
                 if (!T3.grass) return;
@@ -9989,9 +11547,14 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                     coverRot = new Float32Array(COVER_MAX); coverFlat = new Float32Array(COVER_MAX);
                     coverOx = new Float32Array(COVER_MAX); coverOz = new Float32Array(COVER_MAX);
                     coverTx = new Float32Array(COVER_MAX); coverTz = new Float32Array(COVER_MAX);
+                    coverPerm = new Uint8Array(COVER_MAX);
                 }
                 var dummy = _covDummy || (_covDummy = new THREE.Object3D());
-                var R = 56, R2 = R * R, step = 0.78;
+                /* 双圈铺设：近圈密、远圈疏——把草预先铺到 100m 外，
+                   而不是开到跟前才长出来；远圈草丛放大补偿密度 */
+                var R = 104, R2 = R * R;
+                var R_NEAR = 44, R_NEAR2 = R_NEAR * R_NEAR;
+                var trailGrid = grassTrail.length ? buildTrailGrid() : null;
                 /* 城区人行道带内不长草：下面是硬化的路面，草会穿模出来 */
                 var cwStreets = null;
                 if (roadStreets && roadStreets.length) {
@@ -10007,19 +11570,22 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                     }
                     if (!cwStreets.length) cwStreets = null;
                 }
-                /* 采样密度按上限自适应：保证整个圆形范围都被覆盖，不会只铺一半 */
-                var cells = Math.pow(Math.ceil(2 * R / step) + 1, 2);
-                if (cells > COVER_MAX) step *= Math.sqrt(cells / COVER_MAX);
-                var i0 = Math.floor((camX - R) / step), i1 = Math.ceil((camX + R) / step);
-                var j0 = Math.floor((camZ - R) / step), j1 = Math.ceil((camZ + R) / step);
                 var n = 0, maxN = COVER_MAX;
+                /* 两趟循环：[半径, 步长, 是否远圈]；远圈从近圈外沿开始铺 */
+                var passes = [[R_NEAR, 0.85, 0], [R, 2.4, 1]];
+                for (var pi = 0; pi < 2 && n < maxN; pi++) {
+                var R_p = passes[pi][0], step = passes[pi][1], farTier = passes[pi][2];
+                var Rp2 = R_p * R_p;
+                var i0 = Math.floor((camX - R_p) / step), i1 = Math.ceil((camX + R_p) / step);
+                var j0 = Math.floor((camZ - R_p) / step), j1 = Math.ceil((camZ + R_p) / step);
                 for (var j = j0; j <= j1 && n < maxN; j++) {
                     for (var i = i0; i <= i1 && n < maxN; i++) {
                         var x = i * step + (noiseHash(i * 3 + 1, j * 7 + 2) - 0.5) * step * 1.5;
                         var z = j * step + (noiseHash(i * 5 + 9, j * 2 + 4) - 0.5) * step * 1.5;
                         var dx = x - camX, dz = z - camZ;
                         var d2 = dx * dx + dz * dz;
-                        if (d2 > R2) continue;
+                        if (d2 > Rp2) continue;
+                        if (farTier && d2 < R_NEAR2) continue;    /* 远圈跳过近圈已铺区域 */
                         if (cwStreets) {
                             var onWalk = false;
                             for (var s2 = 0; s2 < cwStreets.length; s2++) {
@@ -10053,24 +11619,40 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                             continue;                              /* 成簇生长：留出裸土空隙，草是一丛一丛的 */
                         }
                         var dist = Math.sqrt(d2);
-                        var fade = 1 - smooth01((dist - R * 0.74) / (R * 0.26));
+                        var fade = 1 - smooth01((dist - R_p * 0.78) / (R_p * 0.22));
                         if (fade <= 0.03) continue;
-                        var hgt = isWheat ? 1.05 + noiseHash(i + 31, j + 17) * 0.55
-                                          : 0.30 + noiseHash(i + 7, j + 13) * 0.40;
-                        var wid = isWheat ? 0.17 + noiseHash(i + 3, j + 5) * 0.09
-                                          : 0.17 + noiseHash(i + 11, j + 19) * 0.12;
+                        /* 长短不一：高度三档混合（短/中/长），粗细保持基本均匀 */
+                        var hR = noiseHash(i + 7, j + 13);
+                        var hgt;
+                        if (isWheat) hgt = 1.05 + hR * 0.55;
+                        else if (hR < 0.34) hgt = 0.20 + hR * 0.42;          /* 矮草 */
+                        else if (hR < 0.74) hgt = 0.42 + (hR - 0.34) * 0.75; /* 中等 */
+                        else hgt = 0.72 + (hR - 0.74) * 1.15;                 /* 长草 */
+                        var wid = isWheat ? 0.17 + noiseHash(i + 3, j + 5) * 0.07
+                                          : 0.155 + noiseHash(i + 11, j + 19) * 0.045;
                         var y = getTerrainHeight(x, z) - 0.06;
                         var rot = noiseHash(i * 13 + 2, j * 17 + 8) * 6.283;
                         /* 轻微歪斜：让草丛看起来自然生长，而不是整齐的锥体 */
                         var tX = (noiseHash(i * 17 + 6, j * 3 + 21) - 0.5) * 0.42;
                         var tZ = (noiseHash(i * 23 + 14, j * 29 + 5) - 0.5) * 0.42;
+                        /* 远圈草丛整体放大：远处密度低，用体积补足视觉覆盖 */
+                        if (farTier) { hgt *= 1.5; wid *= 1.45; }
+                        /* 车轮压过的草径：这里直接铺成伏倒状态，留下持久草痕 */
+                        var onTrail = trailGrid && trailNear(trailGrid, x, z, 3.2 * 3.2);
+                        var fLv = onTrail ? 1 : 0;
+                        var oX = 0, oZ = 0;
+                        if (onTrail) {
+                            var td = Math.sqrt((x - player.x) * (x - player.x) + (z - player.z) * (z - player.z)) || 1;
+                            oX = (player.x - x) / td * 0.55; oZ = (player.z - z) / td * 0.55;
+                        }
                         coverX[n] = x; coverY[n] = y; coverZ[n] = z; coverRot[n] = rot;
                         coverTx[n] = tX; coverTz[n] = tZ;
                         coverSc[n * 3] = wid; coverSc[n * 3 + 1] = hgt * fade; coverSc[n * 3 + 2] = wid;
-                        coverFlat[n] = 0; coverOx[n] = 0; coverOz[n] = 0;
-                        dummy.position.set(x, y, z);
-                        dummy.rotation.set(tX, rot, tZ);
-                        dummy.scale.set(wid, hgt * fade, wid);
+                        coverFlat[n] = fLv; coverOx[n] = oX; coverOz[n] = oZ;
+                        coverPerm[n] = onTrail ? 1 : 0;
+                        dummy.position.set(x + oX, y - fLv * 0.05, z + oZ);
+                        dummy.rotation.set(tX + fLv * 0.95, rot, tZ);
+                        dummy.scale.set(wid * (1 + fLv * 0.55), hgt * fade * (1 - fLv * 0.88), wid * (1 + fLv * 0.55));
                         dummy.updateMatrix();
                         T3.grass.setMatrixAt(n, dummy.matrix);
                         var gk = noiseHash(i * 7 + 41, j * 11 + 23);
@@ -10078,13 +11660,54 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         if (isWheat) {
                             /* 贴图是灰度草叶：实例色负责把草染成麦金 */
                             T3.grass.setColorAt(n, _col.setRGB(1.15 - gk * 0.16, 0.98 - gk * 0.14, 0.40 - gk * 0.10));
+                        } else if (onTrail) {
+                            /* 压过的草径发黄发干，和周围绿草区分开 */
+                            T3.grass.setColorAt(n, _col.setRGB(0.62 + gk * 0.14, 0.60 + yk * 0.12, 0.24));
                         } else {
-                            T3.grass.setColorAt(n, _col.setRGB(0.34 + gk * 0.14 + yk * 0.16,
-                                                               0.72 + gk * 0.26 - yk * 0.10,
-                                                               0.26 + gk * 0.12 - yk * 0.08));
+                            /* 绿→黄绿连续过渡：yk 越大越偏黄，模拟枯荣混生 */
+                            T3.grass.setColorAt(n, _col.setRGB(0.30 + gk * 0.12 + yk * 0.24,
+                                                               0.70 + gk * 0.28 - yk * 0.24,
+                                                               0.24 + gk * 0.12 - yk * 0.14));
                         }
                         n++;
                     }
+                }
+                }   /* 双圈 passes 结束 */
+                /* 野花：近圈内零星点缀，红/黄/紫/白四色，贴着草长 */
+                if (T3.flower) {
+                    var fn = 0, FMAX = 420;
+                    var fi0 = Math.floor((camX - R_NEAR) / 3.1), fi1 = Math.ceil((camX + R_NEAR) / 3.1);
+                    var fj0 = Math.floor((camZ - R_NEAR) / 3.1), fj1 = Math.ceil((camZ + R_NEAR) / 3.1);
+                    for (var fj2 = fj0; fj2 <= fj1 && fn < FMAX; fj2++) {
+                        for (var fi2 = fi0; fi2 <= fi1 && fn < FMAX; fi2++) {
+                            if (noiseHash(fi2 * 47 + 13, fj2 * 53 + 29) > 0.055) continue;
+                            var fx2 = fi2 * 3.1 + (noiseHash(fi2 + 3, fj2 + 7) - 0.5) * 2.4;
+                            var fz2 = fj2 * 3.1 + (noiseHash(fi2 + 11, fj2 + 17) - 0.5) * 2.4;
+                            var fdx = fx2 - camX, fdz = fz2 - camZ;
+                            if (fdx * fdx + fdz * fdz > R_NEAR2) continue;
+                            var ftt = getTerrainType(fx2, fz2);
+                            if (ftt !== 'grass' && ftt !== 'hill' && ftt !== 'plateau') continue;
+                            if (trailGrid && trailNear(trailGrid, fx2, fz2, 2.5 * 2.5)) continue;
+                            var fy2 = getTerrainHeight(fx2, fz2);
+                            var fh2 = 0.42 + noiseHash(fi2 + 5, fj2 + 3) * 0.3;
+                            _covDummy.position.set(fx2, fy2 - 0.04, fz2);
+                            _covDummy.rotation.set(0, noiseHash(fi2 * 3, fj2 * 5) * 6.283, 0);
+                            _covDummy.scale.set(fh2 * 0.8, fh2, fh2 * 0.8);
+                            _covDummy.updateMatrix();
+                            T3.flower.setMatrixAt(fn, _covDummy.matrix);
+                            var fk = noiseHash(fi2 + 21, fj2 + 33);
+                            if (fk < 0.3) _col.setRGB(1.0, 0.32, 0.36);          /* 红 */
+                            else if (fk < 0.55) _col.setRGB(1.0, 0.85, 0.28);    /* 黄 */
+                            else if (fk < 0.78) _col.setRGB(0.78, 0.45, 1.0);    /* 紫 */
+                            else _col.setRGB(0.96, 0.96, 0.96);                  /* 白 */
+                            T3.flower.setColorAt(fn, _col);
+                            fn++;
+                        }
+                    }
+                    T3.flower.count = fn;
+                    T3.flower.instanceMatrix.needsUpdate = true;
+                    if (T3.flower.instanceColor) T3.flower.instanceColor.needsUpdate = true;
+                    T3.flower.visible = fn > 0;
                 }
                 coverN = n;
                 T3.grass.count = n;
@@ -10333,6 +11956,190 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 T3.hedge.visible = nY > 0;
             }
 
+            /* ============================================================
+             *  高速护栏渲染：按相机邻近填充横梁 + 立柱实例。
+             *  段数据 guardSegs / 空间哈希 railGridMap 由路网生成时算好，
+             *  撞断的段（broken）直接跳过 —— 缺口就是撞出来的。
+             * ============================================================ */
+            var railBX = 1e18, railBZ = 1e18, railStamp = 0;
+            function rebuildGuardrails() {
+                if (!T3.railBeam || !guardSegs.length || !railGridMap) return;
+                var bx = Math.round(camX / 48) * 48, bz = Math.round(camZ / 48) * 48;
+                if (bx === railBX && bz === railBZ) return;
+                railBX = bx; railBZ = bz;
+                railStamp++;                                  /* 每次重建自增，给段做去重标记 */
+                var dummy = _covDummy || (_covDummy = new THREE.Object3D());
+                var steel = _col || (_col = new THREE.Color());
+                var R = 178, R2 = R * R;
+                var nB = 0, nP = 0;
+                var gcx = Math.floor(camX / RAIL_CELL), gcz = Math.floor(camZ / RAIL_CELL);
+                var span = Math.ceil(R / RAIL_CELL) + 1;
+                for (var gz = gcz - span; gz <= gcz + span; gz++) {
+                    for (var gx = gcx - span; gx <= gcx + span; gx++) {
+                        var arr = railGridMap[gx + '|' + gz];
+                        if (!arr) continue;
+                        for (var ai = 0; ai < arr.length; ai++) {
+                            var sg = guardSegs[arr[ai]];
+                            if (!sg || sg.broken || sg._v === railStamp) continue;
+                            sg._v = railStamp;                /* 同段可能占多个格，去重 */
+                            var mx = (sg.x1 + sg.x2) * 0.5, mz = (sg.z1 + sg.z2) * 0.5;
+                            var ddx = wrapDelta(mx - camX), ddz = wrapDelta(mz - camZ);
+                            if (ddx * ddx + ddz * ddz > R2) continue;
+                            var sdx = sg.x2 - sg.x1, sdz = sg.z2 - sg.z1;
+                            var sLen = Math.sqrt(sdx * sdx + sdz * sdz) || 1;
+                            var yaw = Math.atan2(sdx, sdz);
+                            if (nB < RAIL_MAX) {
+                                /* 横梁：路面以上 0.74~1.26m 的镀锌钢板 */
+                                dummy.position.set(mx, getTerrainHeight(mx, mz) + 1.0, mz);
+                                dummy.rotation.set(0, yaw, 0);
+                                dummy.scale.set(0.15, 0.52, sLen + 0.14);
+                                dummy.updateMatrix();
+                                T3.railBeam.setMatrixAt(nB, dummy.matrix);
+                                var vk = (Math.abs((sg.x1 * 13 + sg.z1 * 7) | 0) & 15) / 15;
+                                steel.setRGB(0.72 + vk * 0.12, 0.74 + vk * 0.11, 0.76 + vk * 0.1);
+                                T3.railBeam.setColorAt(nB, steel);
+                                nB++;
+                            }
+                            if (nP < RAIL_MAX) {
+                                /* 立柱：挂在段起点，被撞段连柱一起消失 */
+                                dummy.position.set(sg.x1, getTerrainHeight(sg.x1, sg.z1) + 0.52, sg.z1);
+                                dummy.rotation.set(0, 0, 0);
+                                dummy.scale.set(0.17, 1.04, 0.17);
+                                dummy.updateMatrix();
+                                T3.railPost.setMatrixAt(nP, dummy.matrix);
+                                steel.setRGB(0.5, 0.52, 0.55);
+                                T3.railPost.setColorAt(nP, steel);
+                                nP++;
+                            }
+                        }
+                    }
+                }
+                T3.railBeam.count = nB;
+                T3.railBeam.instanceMatrix.needsUpdate = true;
+                if (T3.railBeam.instanceColor) T3.railBeam.instanceColor.needsUpdate = true;
+                T3.railBeam.visible = nB > 0;
+                T3.railPost.count = nP;
+                T3.railPost.instanceMatrix.needsUpdate = true;
+                if (T3.railPost.instanceColor) T3.railPost.instanceColor.needsUpdate = true;
+                T3.railPost.visible = nP > 0;
+            }
+
+            /* ============================================================
+             *  行人：在城镇街道两侧的人行道上来回走。
+             *  实例化三件套（身体 / 头 / 双腿），每帧只更新矩阵与计数，
+             *  离相机 165m 外的不画；水面位置直接跳过。
+             * ============================================================ */
+            var PED_MAX = 200, peds = null;
+            function initPeds() {
+                if (peds || !roadStreets.length) return;
+                var SHIRTS = ['#e0523c', '#3b7dd8', '#2f9e5f', '#e0a12c',
+                              '#8a4fc4', '#d8d8de', '#2b2f36', '#d86fa0'];
+                var PANTS = ['#2b3038', '#3a4452', '#54483a', '#1f2937'];
+                var SKINS = ['#e8b98a', '#d9a06b', '#c98a5a', '#f0c9a0'];
+                peds = [];
+                var tries = 0;
+                while (peds.length < PED_MAX && tries < PED_MAX * 30) {
+                    tries++;
+                    var si = (Math.random() * roadStreets.length) | 0;
+                    var st = roadStreets[si];
+                    if (!st) continue;
+                    var sdx = st.bx - st.ax, sdz = st.bz - st.az;
+                    var sLen = Math.sqrt(sdx * sdx + sdz * sdz);
+                    if (sLen < 70) continue;                  /* 太短的街不放人 */
+                    peds.push({
+                        si: si, t: 0.06 + Math.random() * 0.88,
+                        dir: Math.random() < 0.5 ? -1 : 1,
+                        speed: 1.0 + Math.random() * 1.1,
+                        side: Math.random() < 0.5 ? -1 : 1,
+                        ph: Math.random() * 6.28,
+                        ux: sdx / sLen, uz: sdz / sLen, len: sLen,
+                        shirt: SHIRTS[(Math.random() * SHIRTS.length) | 0],
+                        pants: PANTS[(Math.random() * PANTS.length) | 0],
+                        skin: SKINS[(Math.random() * SKINS.length) | 0]
+                    });
+                }
+                function pedGeo(g) {
+                    var p = g.attributes.position;
+                    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(1), 3));
+                    return g;
+                }
+                var pmat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+                var n = peds.length;
+                T3.pedBody = new THREE.InstancedMesh(pedGeo(new THREE.CylinderGeometry(0.15, 0.22, 0.7, 6)), pmat, n);
+                T3.pedHead = new THREE.InstancedMesh(pedGeo(new THREE.SphereGeometry(0.145, 6, 5)), pmat, n);
+                var legGeo = pedGeo(new THREE.BoxGeometry(0.14, 0.56, 0.16));
+                legGeo.translate(0, -0.28, 0);               /* 原点挪到髋部，摆腿绕这里转 */
+                T3.pedLeg = new THREE.InstancedMesh(legGeo, pmat, n * 2);
+                var meshes = [T3.pedBody, T3.pedHead, T3.pedLeg];
+                for (var mi = 0; mi < meshes.length; mi++) {
+                    meshes[mi].instanceColor = new THREE.InstancedBufferAttribute(
+                        new Float32Array(meshes[mi].count * 3).fill(1), 3);
+                    meshes[mi].frustumCulled = false;
+                    meshes[mi].count = 0;
+                    threeScene.add(meshes[mi]);
+                }
+            }
+            function updatePedestrians(dt, time) {
+                initPeds();
+                if (!peds || !T3.pedBody) return;
+                var dummy = _covDummy || (_covDummy = new THREE.Object3D());
+                var col = _col || (_col = new THREE.Color());
+                var stp = dt > 0 ? (dt > 0.1 ? 0.1 : dt) : 0.016;
+                var R2 = 165 * 165;
+                var n = 0, nl = 0;
+                for (var i = 0; i < peds.length; i++) {
+                    var pd = peds[i];
+                    var st = roadStreets[pd.si];
+                    if (!st) continue;
+                    pd.t += pd.dir * pd.speed * stp / pd.len;         /* 沿街推进，端点折返 */
+                    if (pd.t > 0.97) { pd.t = 0.97; pd.dir = -1; }
+                    else if (pd.t < 0.03) { pd.t = 0.03; pd.dir = 1; }
+                    var wx = st.ax + (st.bx - st.ax) * pd.t + (-pd.uz) * pd.side * SW_OFF;
+                    var wz = st.az + (st.bz - st.az) * pd.t + (pd.ux) * pd.side * SW_OFF;
+                    var ddx = wrapDelta(wx - camX), ddz = wrapDelta(wz - camZ);
+                    if (ddx * ddx + ddz * ddz > R2) continue;
+                    if (getTerrainType(wx, wz) === 'water') continue;
+                    var gy = getTerrainHeight(wx, wz) + 0.24;         /* 人行道板面高度 */
+                    var face = Math.atan2(pd.ux * pd.dir, pd.uz * pd.dir);
+                    var stride = time * pd.speed * 3.1 + pd.ph;
+                    var swA = Math.sin(stride) * 0.6;
+                    var bob = Math.abs(Math.cos(stride)) * 0.035;
+                    /* 身体 */
+                    dummy.position.set(wx, gy + 0.98 + bob, wz);
+                    dummy.rotation.set(0, face, 0, 'YXZ');
+                    dummy.scale.set(1, 1, 1);
+                    dummy.updateMatrix();
+                    T3.pedBody.setMatrixAt(n, dummy.matrix);
+                    T3.pedBody.setColorAt(n, col.set(pd.shirt));
+                    /* 头 */
+                    dummy.position.set(wx, gy + 1.5 + bob, wz);
+                    dummy.updateMatrix();
+                    T3.pedHead.setMatrixAt(n, dummy.matrix);
+                    T3.pedHead.setColorAt(n, col.set(pd.skin));
+                    /* 双腿：绕髋前后摆，形成走路姿态 */
+                    var latx = Math.cos(face) * 0.09, latz = -Math.sin(face) * 0.09;
+                    for (var sgn = -1; sgn <= 1; sgn += 2) {
+                        dummy.position.set(wx + latx * sgn, gy + 0.62 + bob, wz + latz * sgn);
+                        dummy.rotation.set(swA * sgn, face, 0, 'YXZ');
+                        dummy.updateMatrix();
+                        T3.pedLeg.setMatrixAt(nl, dummy.matrix);
+                        T3.pedLeg.setColorAt(nl, col.set(pd.pants));
+                        nl++;
+                    }
+                    n++;
+                }
+                T3.pedBody.count = n; T3.pedHead.count = n; T3.pedLeg.count = nl;
+                T3.pedBody.instanceMatrix.needsUpdate = true;
+                T3.pedHead.instanceMatrix.needsUpdate = true;
+                T3.pedLeg.instanceMatrix.needsUpdate = true;
+                if (T3.pedBody.instanceColor) T3.pedBody.instanceColor.needsUpdate = true;
+                if (T3.pedHead.instanceColor) T3.pedHead.instanceColor.needsUpdate = true;
+                if (T3.pedLeg.instanceColor) T3.pedLeg.instanceColor.needsUpdate = true;
+                T3.pedBody.visible = n > 0;
+                T3.pedHead.visible = n > 0;
+                T3.pedLeg.visible = n > 0;
+            }
+
             function updateCover(dt) {
                 if (!T3.grass || !coverN || !coverX) return;
                 var st = dt > 0 ? (dt > 0.1 ? 0.1 : dt) : 0.016;
@@ -10353,8 +12160,9 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         var om = Math.sqrt(ox * ox + oz * oz);
                         if (om > 1.0) { ox *= 1.0 / om; oz *= 1.0 / om; }
                     } else {
-                        if (f > 0) { nf = f - st * 0.32; if (nf < 0) nf = 0; }
-                        if (ox !== 0 || oz !== 0) {
+                        /* 持久草径不回弹；普通被压草慢慢恢复 */
+                        if (f > 0 && !coverPerm[i]) { nf = f - st * 0.32; if (nf < 0) nf = 0; }
+                        if ((ox !== 0 || oz !== 0) && !coverPerm[i]) {
                             var dk = st * 0.75;
                             ox = ox > dk ? ox - dk : (ox < -dk ? ox + dk : 0);
                             oz = oz > dk ? oz - dk : (oz < -dk ? oz + dk : 0);
@@ -10423,18 +12231,31 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 T3.dir.target.updateMatrixWorld();
                 var fc = parseRGB(colors.skyBot);
                 threeScene.fog.color.setRGB(fc[0] / 255, fc[1] / 255, fc[2] / 255);
-                threeScene.fog.near = Math.max(240, Math.min(430, VIEW_DIST * 0.36));
-                threeScene.fog.far = VIEW_DIST * 0.98;
+                if (elimIntro.active) {
+                    /* 开局俯冲动画：高空拉远雾效，随俯冲渐回，避免高空白茫茫与结束时突变 */
+                    var iuf = Math.min(1, Math.max(0, (elimIntro.t - ELIM_MAP_T * 0.4) / (ELIM_MAP_T + ELIM_DIVE_T * 0.9)));
+                    var iue = iuf * iuf * (3 - 2 * iuf);
+                    var fogNearN = Math.max(240, Math.min(430, VIEW_DIST * 0.36));
+                    threeScene.fog.near = 3000 + (fogNearN - 3000) * iue;
+                    threeScene.fog.far = 15000 + (VIEW_DIST * 0.98 - 15000) * iue;
+                } else {
+                    threeScene.fog.near = Math.max(240, Math.min(430, VIEW_DIST * 0.36));
+                    threeScene.fog.far = VIEW_DIST * 0.98;
+                }
 
                 T3.skyTick++;
                 if (T3.skyTick % 10 === 0 || T3.skyTick < 3) drawSkyCanvas(colors);
                 T3.sky.position.set(camX, 0, camZ);
 
                 rebuildTerrain();
+                animateWater(performance.now());
                 rebuildTrees();
                 rebuildCover();
                 rebuildRocks();
                 rebuildTown();
+                rebuildGuardrails();
+                updatePedestrians(dt, time);
+                recordGrassTrail();
                 updateCover(dt);
                 applyLeafWind(performance.now() * 0.001);
 
@@ -10569,10 +12390,11 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                     T3.zoneRing.position.set(zcx, zy + 1.2, zcz);
                     T3.zoneRing.scale.set(zone.radius, 1, zone.radius);
                     T3.zoneWall.visible = true;
-                    T3.zoneWall.position.set(zcx, zy + 140, zcz);
-                    T3.zoneWall.scale.set(zone.radius, 280, zone.radius);
+                    /* 毒圈光墙：紫色且直冲云霄（约1200 米高） */
+                    T3.zoneWall.position.set(zcx, zy + 600, zcz);
+                    T3.zoneWall.scale.set(zone.radius, 1200, zone.radius);
                     var shrink = zone.radius > zone.targetRadius;
-                    T3.zoneWall.material.opacity = shrink ? 0.26 : 0.13;
+                    T3.zoneWall.material.opacity = shrink ? 0.34 : 0.2;
                     T3.zoneNext.visible = (zone.targetRadius < zone.radius * 0.999);
                     if (T3.zoneNext.visible) {
                         T3.zoneNext.position.set(zcx, zy + 1.6, zcz);
@@ -10611,13 +12433,69 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
             var fhStepLog = [];
             window.__loadSteps = fhStepLog;
             function fhNow() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
-            if (fhLoadEl) fhLoadEl.textContent = '解压地形数据…';
+
+            /* ===== 统一进度引擎 =====
+               下载（字节）→ 解压（分片）→ 生成世界（分块）→ 启动步骤（分段），
+               所有阶段映射到同一条只增不减的百分比，每 200ms 连续刷新，
+               任何阶段都不会让进度条停住不动。 */
+            window.__fhGameTicker = 1;
+            var FH_DLW = window.__fhBytes ? 0.66 : 0;   /* 分包版：下载占前 66%；单文件版没有下载阶段 */
+            var FH_SB0 = FH_DLW + 0.17;                 /* 启动步骤起点 */
+            var fhProg = { name: '解压地形数据', a: FH_DLW, b: FH_DLW + 0.09, frac: 0, e: 0 };
+            var fhProgErr = false;
+            var fhLastTxt = '';
+            var fhPhaseT0 = fhNow();
+            function fhSetPhase(name, a, b, frac, expectMs) {
+                fhProg.name = name; fhProg.a = a; fhProg.b = b;
+                if (frac !== undefined) fhProg.frac = frac;
+                fhProg.e = expectMs || 0;
+                fhPhaseT0 = fhNow();
+            }
+            function fhSetFrac(frac) { fhProg.frac = frac; }
+            window.__fhSetPhase = fhSetPhase;
+            window.__fhSetFrac = fhSetFrac;
+            function fhRenderProgress() {
+                try {
+                    if (fhProgErr || !fhLoadEl || fhLoadEl.classList.contains('done')) return;
+                    var p = 0, mb = '';
+                    if (window.__fhBytes) {
+                        var b = window.__fhBytes();
+                        p = b[0] / Math.max(1, b[1]) * FH_DLW;
+                        mb = ' ' + (b[0] / 1048576).toFixed(1) + ' / ' + (b[1] / 1048576).toFixed(1) + ' MB';
+                    }
+                    var f = fhProg.frac;
+                    if (fhProg.name === '解压地形数据' && window.__fhUnzipP !== undefined) f = window.__fhUnzipP;
+                    /* 启动步骤阶段：子进度静止时按预期耗时向上微爬，整数百分比变化才会写 DOM，
+                       既保证进度条持续前进，又不会因频繁重光栅拖慢加载 */
+                    if (fhProg.e > 0 && fhProg.a >= FH_SB0 - 1e-9) {
+                        var cf = (fhNow() - fhPhaseT0) / fhProg.e;
+                        if (cf > 0.97) cf = 0.97;
+                        if (cf > f) f = cf;
+                    }
+                    if (f < 0) f = 0; else if (f > 1) f = 1;
+                    var pp = fhProg.a + (fhProg.b - fhProg.a) * f;
+                    if (pp > p) p = pp;
+                    var pct = Math.round(p * 100);
+                    if (pct > 100) pct = 100;
+                    var txt = '正在加载游戏资源… ' + fhProg.name + mb + '（' + pct + '%）';
+                    /* 文本没变就不写 DOM：每次 textContent 写入都会触发整页重光栅，
+                       在软件渲染下一次就要 ~200ms，会和解压线程抢 CPU 把加载拖慢数倍 */
+                    if (txt !== fhLastTxt) {
+                        fhLastTxt = txt;
+                        fhLoadEl.textContent = txt;
+                    }
+                } catch (e) {}
+            }
+            setInterval(fhRenderProgress, 200);
+            fhRenderProgress();
+
             W15_READY.then(function() {
             fhStepLog.push(['解压地形数据', Math.round(fhNow() - FH_T0)]);
             var _worldT0 = fhNow();
             generateWorldChunked(
                 function(progress) {
-                    if (fhLoadEl) fhLoadEl.textContent = '正在生成开放世界… ' + Math.round(progress * 100) + '%';
+                    fhSetPhase('生成开放世界', FH_DLW + 0.09, FH_SB0, progress);
+                    fhRenderProgress();
                 },
                 function() {
                     fhStepLog.push(['生成开放世界', Math.round(fhNow() - _worldT0)]);
@@ -10632,20 +12510,20 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                                 if (!texBuilt) { texBuilt = true; buildTerrainTextures(); loadRealTerrainTextures(); preloadPhotoTextures(); }
                             };
                             /* 分包构建时贴图是独立文件、异步到达，必须等它就绪再建纹理。
-                               贴图包是最大的分包，等待期间显示真实字节进度而不是干等 */
+                               等待期间用真实字节进度推进本阶段百分比 */
                             if (window.__TEX_READY) {
                                 var pv = null;
-                                if (window.__fhBytes && fhLoadEl) {
+                                if (window.__fhBytes) {
+                                    var bStart = window.__fhBytes()[0];
                                     pv = setInterval(function() {
                                         try {
-                                            var b = window.__fhBytes();
-                                            fhLoadEl.textContent = '正在加载游戏资源… 贴图素材 ' +
-                                                (b[0] / 1048576).toFixed(1) + ' / ' + (b[1] / 1048576).toFixed(1) +
-                                                ' MB （' + Math.min(100, Math.round(b[0] * 100 / b[1])) + '%）';
+                                            var bb = window.__fhBytes();
+                                            var span = bb[1] - bStart;
+                                            fhSetFrac(span > 0 ? (bb[0] - bStart) / span : (bb[0] >= bb[1] ? 1 : 0));
                                         } catch (e) {}
-                                    }, 300);
+                                    }, 200);
                                 }
-                                var done = function() { if (pv) clearInterval(pv); go(); };
+                                var done = function() { if (pv) clearInterval(pv); fhSetFrac(1); go(); };
                                 return window.__TEX_READY.then(done, done);
                             }
                             go();
@@ -10675,6 +12553,9 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         }]
                     ];
                     var si = 0;
+                    var FH_SSPAN = (1 - FH_SB0) / steps.length;
+                    /* 各步骤预期耗时（毫秒）：用于进度微爬，长步骤也保持百分比前进 */
+                    var FH_SEXP = [6000, 800, 800, 800, 9000, 800, 500];
                     function nextStep() {
                         if (si >= steps.length) {
                             window.__loadMs = Math.round(fhNow() - FH_T0);
@@ -10683,7 +12564,10 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                             return;
                         }
                         var st = steps[si++];
-                        if (fhLoadEl && st[0]) fhLoadEl.textContent = st[0] + '…';
+                        /* 每个步骤占一段固定百分比区间，步骤内再用子进度细分 */
+                        fhSetPhase(st[0] || '完成', FH_SB0 + FH_SSPAN * (si - 1), FH_SB0 + FH_SSPAN * si, 0,
+                                   FH_SEXP[si - 1] || 1000);
+                        fhRenderProgress();
                         var _st0 = fhNow();
                         var _ret;
                         try { _ret = st[1](); } catch (e) { console.error('启动步骤失败:', st[0], e); }
@@ -10697,6 +12581,7 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 }
             );
             }, function() {
+                fhProgErr = true;
                 if (fhLoadEl) fhLoadEl.textContent = '浏览器过旧，请升级 Chrome / Edge 后重试';
             });
         })();

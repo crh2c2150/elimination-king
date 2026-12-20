@@ -11,7 +11,15 @@
             var ROAD_SPAN = WORLD_SIZE * 2;
             var ROAD_CW = ROAD_SPAN / ROAD_N;          // 单格 ≈ 13.08 m
             var roadTowns = [];                        // 城镇中心 {x,z,r,ang}
+            var ROAD_TOWN_NAMES = ['青云镇', '海风城', '金沙湾', '望山市', '星野镇', '临江城',
+                '花田乡', '松林堡', '云顶城', '落日港', '水晶湖', '石桥镇',
+                '枫叶市', '月牙湾', '铁山城', '百泉县', '春晓镇', '澜山市',
+                '白沙洲', '梧桐里', '龙泉山', '三河口', '桐花镇', '北原市',
+                '杏坛镇', '双溪口', '鹿鸣坡', '凤栖岭', '甘棠湖', '折柳驿',
+                '芦花渡', '雪峰寨', '金鸡岭', '玉带河', '磨盘山', '晨曦堡'];
             var roadStreets = [];                      // 城区街道中心线 [{ax,az,bx,bz}]
+            var roadHWPaths = [];                      // 公路干线折线（护栏/立交/出口牌用）
+            var roadHWPathTowns = [];                  // 每条干线两端的城镇索引 [a, b]（出口牌地名用）
             var roadBuilt = false;
 
             function roadRng(seed) {
@@ -185,6 +193,201 @@
                 }
             }
 
+            /* 立交桥：两条公路干线相交处，把后生成的一条在交叉点附近平滑抬升，
+               从另一条上方跨过去（只抬不降，W15h 单位为分米） */
+            function roadBuildOverpasses() {
+                var paths = roadHWPaths;
+                if (!paths || paths.length < 2) return;
+                var CROSS_MAX = 500, raised = 0;
+                function segInt(ax, az, bx, bz, cx, cz, dx2, dz2) {
+                    var r1x = bx - ax, r1z = bz - az, r2x = dx2 - cx, r2z = dz2 - cz;
+                    var den = r1x * r2z - r1z * r2x;
+                    if (Math.abs(den) < 1e-6) return null;
+                    var t2 = ((cx - ax) * r2z - (cz - az) * r2x) / den;
+                    var u = ((cx - ax) * r1z - (cz - az) * r1x) / den;
+                    if (t2 < 0 || t2 > 1 || u < 0 || u > 1) return null;
+                    return [ax + r1x * t2, az + r1z * t2];
+                }
+                for (var i = 0; i < paths.length && raised < CROSS_MAX; i++) {
+                    for (var j = i + 1; j < paths.length && raised < CROSS_MAX; j++) {
+                        var A = paths[i], B = paths[j];
+                        for (var a = 1; a < A.length && raised < CROSS_MAX; a++) {
+                            var hit = null;
+                            for (var b = 1; b < B.length; b++) {
+                                hit = segInt(A[a - 1][0], A[a - 1][1], A[a][0], A[a][1],
+                                             B[b - 1][0], B[b - 1][1], B[b][0], B[b][1]);
+                                if (hit) break;
+                            }
+                            if (!hit) continue;
+                            var cx2 = hit[0], cz2 = hit[1];
+                            /* 交叉点处下层路的高度（分米） */
+                            var xi = Math.floor(cx2 / ROAD_CW + ROAD_N * 0.5);
+                            var zi = Math.floor(cz2 / ROAD_CW + ROAD_N * 0.5);
+                            if (xi < 1 || zi < 1 || xi >= ROAD_N - 1 || zi >= ROAD_N - 1) continue;
+                            var hUnder = W15h[zi * ROAD_N + xi];
+                            /* 沿 A 路交叉点 ±80m 做余弦缓坡抬升，净空 7.8m */
+                            var SPAN = 80, CLEAR = 78;
+                            var target = hUnder + CLEAR;
+                            for (var p = 0; p < A.length; p++) {
+                                var px = A[p][0], pz = A[p][1];
+                                var pd = Math.sqrt((px - cx2) * (px - cx2) + (pz - cz2) * (pz - cz2));
+                                if (pd > SPAN) continue;
+                                var fac = 0.5 + 0.5 * Math.cos(Math.PI * pd / SPAN);
+                                var rr = (16) / ROAD_CW;   /* 覆盖路面半宽 9.2 + 余量 */
+                                var ci0 = Math.floor(px / ROAD_CW + ROAD_N * 0.5 - rr);
+                                var ci1 = Math.ceil(px / ROAD_CW + ROAD_N * 0.5 + rr);
+                                var cj0 = Math.floor(pz / ROAD_CW + ROAD_N * 0.5 - rr);
+                                var cj1 = Math.ceil(pz / ROAD_CW + ROAD_N * 0.5 + rr);
+                                for (var cj = cj0; cj <= cj1; cj++) {
+                                    if (cj < 0 || cj >= ROAD_N) continue;
+                                    for (var ci = ci0; ci <= ci1; ci++) {
+                                        if (ci < 0 || ci >= ROAD_N) continue;
+                                        var idx = cj * ROAD_N + ci;
+                                        if (W15d[idx] !== 0) continue;      /* 只抬路面格 */
+                                        var nh = W15h[idx] + (target - W15h[idx]) * fac;
+                                        if (nh > W15h[idx]) W15h[idx] = nh;
+                                    }
+                                }
+                            }
+                            raised++;
+                        }
+                    }
+                }
+            }
+
+            /* ============================================================
+             *  高速护栏段 + 出口牌（数据层）
+             *  沿公路干线两侧每 8m 切一段护栏；路口/并线处按「路权格网」
+             *  自动留缺口。几何渲染在 60_game_tail.js 的 rebuildGuardrails()，
+             *  可撞断碰撞走 railGridMap 空间哈希（checkCollision）。
+             * ============================================================ */
+            var guardSegs = [];      // 护栏段 {x1,z1,x2,z2,broken,_v}
+            var exitSigns = [];      // 出口牌 {x,z,ux,uz,a,b}
+            var railGridMap = null;  // 'gx|gz' → 段索引数组（渲染与碰撞共用）
+            var RAIL_CELL = 26;      // 护栏空间哈希边长（米）
+
+            function roadBuildGuardrails() {
+                guardSegs.length = 0;
+                exitSigns.length = 0;
+                railGridMap = {};
+                if (!roadHWPaths.length) return;
+                var N = ROAD_N;
+                /* 路权格网：1..k = 第 k 条公路干线，-1 = 城区街道。
+                   护栏只铺在「附近只有自己这条路」的地方，路口自然断开 */
+                var owner = new Int16Array(N * N);
+                function stampOwn(pts, id) {
+                    for (var k = 1; k < pts.length; k++) {
+                        var ax = pts[k - 1][0], az = pts[k - 1][1];
+                        var bx = pts[k][0], bz = pts[k][1];
+                        var dx = bx - ax, dz = bz - az;
+                        var len = Math.sqrt(dx * dx + dz * dz);
+                        var n = Math.max(1, Math.ceil(len / (ROAD_CW * 0.5)));
+                        var rr = 9.2 / ROAD_CW + 1;
+                        for (var s = 0; s <= n; s++) {
+                            var t = s / n, cx = ax + dx * t, cz = az + dz * t;
+                            var ci0 = Math.floor(cx / ROAD_CW + N * 0.5 - rr);
+                            var ci1 = Math.ceil(cx / ROAD_CW + N * 0.5 + rr);
+                            var cj0 = Math.floor(cz / ROAD_CW + N * 0.5 - rr);
+                            var cj1 = Math.ceil(cz / ROAD_CW + N * 0.5 + rr);
+                            for (var cj = cj0; cj <= cj1; cj++) {
+                                if (cj < 0 || cj >= N) continue;
+                                for (var ci = ci0; ci <= ci1; ci++) {
+                                    if (ci < 0 || ci >= N) continue;
+                                    owner[cj * N + ci] = id;
+                                }
+                            }
+                        }
+                    }
+                }
+                for (var i = 0; i < roadHWPaths.length; i++) stampOwn(roadHWPaths[i], i + 1);
+                for (var s2 = 0; s2 < roadStreets.length; s2++) {
+                    var st2 = roadStreets[s2];
+                    stampOwn([[st2.ax, st2.az], [st2.bx, st2.bz]], -1);
+                }
+                /* 附近是否压着「别的路」（用于路口留缺口） */
+                function otherRoadNear(px, pz, selfId) {
+                    var ci = Math.floor(px / ROAD_CW + N * 0.5);
+                    var cj = Math.floor(pz / ROAD_CW + N * 0.5);
+                    for (var dz = -1; dz <= 1; dz++) {
+                        var zz = cj + dz; if (zz < 0 || zz >= N) continue;
+                        for (var dx = -1; dx <= 1; dx++) {
+                            var xx = ci + dx; if (xx < 0 || xx >= N) continue;
+                            var o = owner[zz * N + xx];
+                            if (o && o !== selfId) return true;
+                        }
+                    }
+                    return false;
+                }
+                /* 沿折线按弧长取点（出口牌定位用）：返回 [x, z, ux, uz] */
+                function pathAt(P, tWant) {
+                    var total = 0, k;
+                    for (k = 1; k < P.length; k++) {
+                        var tdx = P[k][0] - P[k - 1][0], tdz = P[k][1] - P[k - 1][1];
+                        total += Math.sqrt(tdx * tdx + tdz * tdz);
+                    }
+                    var target = total * tWant, acc = 0;
+                    for (k = 1; k < P.length; k++) {
+                        var ax = P[k - 1][0], az = P[k - 1][1];
+                        var bx = P[k][0], bz = P[k][1];
+                        var ddx = bx - ax, ddz = bz - az;
+                        var segLen = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
+                        if (acc + segLen >= target || k === P.length - 1) {
+                            var u = Math.min(1, Math.max(0, (target - acc) / segLen));
+                            return [ax + ddx * u, az + ddz * u, ddx / segLen, ddz / segLen];
+                        }
+                        acc += segLen;
+                    }
+                    return null;
+                }
+                var OFF = 12.6;   // 护栏离路中心的横向距离（米）
+                var STEP = 8;     // 段长 = 立柱间距
+                for (var pi = 0; pi < roadHWPaths.length; pi++) {
+                    var P = roadHWPaths[pi], selfId = pi + 1;
+                    for (var k = 1; k < P.length; k++) {
+                        var ax = P[k - 1][0], az = P[k - 1][1], bx = P[k][0], bz = P[k][1];
+                        var dx = bx - ax, dz = bz - az;
+                        var len = Math.sqrt(dx * dx + dz * dz);
+                        if (len < 1) continue;
+                        var nx = -dz / len, nz = dx / len;        // 左法线
+                        var sub = Math.max(1, Math.round(len / STEP));
+                        for (var g = 0; g < sub; g++) {
+                            var t0 = g / sub, t1 = (g + 1) / sub;
+                            for (var side = -1; side <= 1; side += 2) {
+                                var oX = nx * side * OFF, oZ = nz * side * OFF;
+                                var g1x = ax + dx * t0 + oX, g1z = az + dz * t0 + oZ;
+                                var g2x = ax + dx * t1 + oX, g2z = az + dz * t1 + oZ;
+                                /* 路口 / 并线 / 桥头留缺口：中点附近有别的路就不铺 */
+                                if (otherRoadNear((g1x + g2x) * 0.5, (g1z + g2z) * 0.5, selfId)) continue;
+                                var idx = guardSegs.length;
+                                guardSegs.push({ x1: g1x, z1: g1z, x2: g2x, z2: g2z, broken: false, _v: 0 });
+                                /* 入空间哈希：两端点所在格（同格去重） */
+                                for (var cc = 0; cc < 2; cc++) {
+                                    var gx = Math.floor((cc ? g2x : g1x) / RAIL_CELL);
+                                    var gz = Math.floor((cc ? g2z : g1z) / RAIL_CELL);
+                                    var key = gx + '|' + gz;
+                                    var arr = railGridMap[key] || (railGridMap[key] = []);
+                                    if (arr.length && arr[arr.length - 1] === idx) continue;
+                                    arr.push(idx);
+                                }
+                            }
+                        }
+                    }
+                    /* 出口牌：全程 3 块，绿底白字双面（一面写起点镇、一面写终点镇） */
+                    var tTowns = roadHWPathTowns[pi];
+                    if (tTowns) {
+                        var ts = [0.30, 0.58, 0.87];
+                        for (var ti2 = 0; ti2 < ts.length; ti2++) {
+                            var pa = pathAt(P, ts[ti2]);
+                            if (!pa) continue;
+                            var sgnx = -pa[3], sgnz = pa[2];
+                            var sx = pa[0] + sgnx * 15.5, sz = pa[1] + sgnz * 15.5;
+                            if (otherRoadNear(sx, sz, selfId)) continue;
+                            exitSigns.push({ x: sx, z: sz, ux: pa[2], uz: pa[3], a: tTowns[0], b: tTowns[1] });
+                        }
+                    }
+                }
+            }
+
             function buildRoadNetwork() {
                 if (roadBuilt) return;
                 if (!W15t || !W15h) return;
@@ -255,6 +458,10 @@
                 }
                 if (towns.length < 4) { roadTowns = towns; return; }
                 for (var ti = 0; ti < towns.length; ti++) towns[ti].id = ti;
+                /* 城镇命名：出口牌 / 楼牌展示用 */
+                for (var ni2 = 0; ni2 < towns.length; ni2++) {
+                    towns[ni2].name = ROAD_TOWN_NAMES[ni2 % ROAD_TOWN_NAMES.length];
+                }
                 roadTowns = towns;
 
                 /* ---------- 2. 公路干线（最小生成树 + 环线） ---------- */
@@ -306,7 +513,10 @@
                     var ex = B.x - A.x, ez = B.z - A.z;
                     var el = Math.sqrt(ex * ex + ez * ez) || 1;
                     var bend = (rnd() - 0.5) * el * 0.30;
-                    roadStampLine(roadPath(A.x, A.z, B.x, B.z, bend), HW);
+                    var hwPts = roadPath(A.x, A.z, B.x, B.z, bend);
+                    roadStampLine(hwPts, HW);
+                    roadHWPaths.push(hwPts);           /* 留档：护栏/立交桥/出口牌沿它生成 */
+                    roadHWPathTowns.push([edges[ei2][0], edges[ei2][1]]);
                 }
 
                 /* ---------- 3. 城镇街道 ---------- */
@@ -336,9 +546,12 @@
                     }
                 }
 
-                /* ---------- 4. 桥梁 + 路面写回地形类型 ---------- */
+                /* ---------- 4. 立交桥 + 桥梁 + 路面写回地形类型 ---------- */
+                roadBuildOverpasses();
                 roadBuildBridges();
                 for (var i5 = 0; i5 < d.length; i5++) {
                     if (d[i5] === 0) W15t[i5] = 0;
                 }
+                /* 最后铺护栏数据 + 出口牌（依赖路权格网与全部街道） */
+                roadBuildGuardrails();
             }

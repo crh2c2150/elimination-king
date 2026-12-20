@@ -47,6 +47,7 @@
         #home-screen:not(.hidden) ~ #chat-btn,
         #home-screen:not(.hidden) ~ #chat-panel,
         #home-screen:not(.hidden) ~ #drift-chip,
+        #home-screen:not(.hidden) ~ #loot-choice,
         #home-screen:not(.hidden) ~ #final-banner,
         #home-screen:not(.hidden) ~ #final-progress,
         #home-screen:not(.hidden) ~ #reset-btn,
@@ -201,6 +202,30 @@
         #home-screen .fh-garage:hover {
             transform: translateY(-2px);
             box-shadow: 0 14px 36px rgba(0,0,0,0.5), 0 0 24px rgba(255,150,60,0.24), inset 0 1px 0 rgba(255,255,255,0.14);
+        }
+        /* 车库卡片：流动渐变描边 + 呼吸光晕，主页更酷 */
+        #home-screen .fh-garage::before {
+            content: ''; position: absolute; inset: -1px; z-index: -1;
+            border-radius: 17px; padding: 1px;
+            background: linear-gradient(110deg, rgba(255,180,60,0.85), rgba(255,80,140,0.75), rgba(140,90,255,0.7), rgba(255,180,60,0.85));
+            background-size: 300% 100%;
+            -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+            mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+            -webkit-mask-composite: xor; mask-composite: exclude;
+            animation: fhGarageFlow 4.5s linear infinite;
+            pointer-events: none;
+        }
+        @keyframes fhGarageFlow { from { background-position: 0% 50%; } to { background-position: 300% 50%; } }
+        #home-screen .fh-garage::after {
+            content: ''; position: absolute; inset: 0; border-radius: 16px;
+            background: radial-gradient(ellipse at 30% 0%, rgba(255,170,80,0.16), transparent 62%);
+            pointer-events: none;
+        }
+        /* 车库里的车：轻微浮动 + 高光呼吸 */
+        .fh-garage-car { animation: fhCarFloat 3.4s ease-in-out infinite; will-change: transform; }
+        @keyframes fhCarFloat {
+            0%, 100% { transform: translateY(0) rotate(0deg); }
+            50% { transform: translateY(-4px) rotate(-0.6deg); }
         }
         .fh-garage-car { flex: 0 0 auto; filter: drop-shadow(0 6px 10px rgba(0,0,0,0.5)); }
         .fh-garage-bars { display: flex; gap: 10px; margin-top: 5px; }
@@ -393,6 +418,180 @@
         .gm-sub { text-align: center; font-size: 0.85rem; color: #9fc3ff; margin: 8px 0 4px; }
         .gm-sub b { color: #ffd257; }
         .gm-hint { text-align: center; font-size: 0.75rem; color: #7d95c4; margin-top: 10px; }
+
+        /* ===== 排位赛大厅 ===== */
+        /* ===== 淘汰之王开局动画：全图展示层 ===== */
+        #elim-intro {
+            position: fixed; inset: 0; z-index: 950;
+            display: flex; align-items: center; justify-content: center;
+            background: radial-gradient(ellipse at center, rgba(30,6,54,0.93), rgba(4,4,14,0.98));
+            opacity: 0; pointer-events: none;
+            transition: opacity 0.55s;
+        }
+        #elim-intro.active { opacity: 1; pointer-events: auto; }
+        #elim-intro.fade { opacity: 0; pointer-events: none; }
+        .ei-card { display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(64vh, 560px); max-width: 92vw; }
+        .ei-title {
+            color: #ffd257; font-weight: 900; letter-spacing: 6px;
+            font-size: clamp(1rem, 3vw, 1.5rem);
+            text-shadow: 0 0 24px rgba(255,120,60,0.5);
+            animation: eiPulse 1.3s ease-in-out infinite alternate;
+        }
+        @keyframes eiPulse { from { opacity: 0.72; transform: scale(0.99); } to { opacity: 1; transform: scale(1.015); } }
+        .ei-map-box {
+            width: min(64vh, 520px); height: min(64vh, 520px); max-width: 88vw; max-height: 60vh;
+            border-radius: 16px; overflow: hidden;
+            border: 2px solid rgba(176,74,255,0.65);
+            box-shadow: 0 0 44px rgba(176,74,255,0.4), inset 0 0 30px rgba(0,0,0,0.5);
+        }
+        #ei-map { width: 100%; height: 100%; display: block; }
+        .ei-sub { color: #cfe0ff; letter-spacing: 3px; font-size: clamp(0.65rem, 1.8vw, 0.85rem); text-align: center; }
+
+        #ranked-panel .ranked-wrap { margin: auto; display: flex; flex-direction: column; gap: 8px; width: min(680px, 94vw); }
+        .ranked-body { display: flex; flex-direction: column; gap: 8px; }
+        .rk-card { background: rgba(10,14,28,0.96); border: 1px solid rgba(120,160,230,0.35); border-radius: 14px; padding: 12px 14px; }
+        .rk-card h3 { font-size: 0.85rem; color: #dfeaff; letter-spacing: 2px; margin-bottom: 8px; }
+        .rk-hint { font-size: 0.66rem; color: #7d95c4; font-weight: 400; letter-spacing: 1px; }
+        .rk-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        @media (max-width: 640px) { .rk-two { grid-template-columns: 1fr; } }
+        .rk-nick-row { display: flex; gap: 8px; align-items: center; }
+        .rk-nick-row label { font-size: 0.72rem; color: #9fc3ff; letter-spacing: 2px; flex: 0 0 auto; }
+        .rk-nick-row input {
+            flex: 1; min-width: 0; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 8px; color: #ffd257; font-weight: 800; letter-spacing: 2px;
+            padding: 7px 10px; outline: none; font-size: 0.85rem;
+        }
+        .rk-nick-row input:focus { border-color: #ffd257; box-shadow: 0 0 10px rgba(255,210,87,0.3); }
+        .rk-nick-row button {
+            border: 0; border-radius: 8px; padding: 7px 14px; background: #2f6fd8; color: #fff;
+            font-weight: 800; font-size: 0.75rem; cursor: pointer; letter-spacing: 1px; touch-action: none;
+        }
+        .rk-tier-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+        .rk-tier-badge {
+            padding: 6px 16px; border-radius: 999px; font-weight: 900; letter-spacing: 3px;
+            background: linear-gradient(135deg, #cd7f32, #8a5a1e); color: #fff;
+            box-shadow: 0 0 14px rgba(205,127,50,0.5); font-size: 0.8rem;
+        }
+        .rk-mmr-box b { font-size: 1.4rem; color: #ffd257; font-family: 'Courier New', monospace; }
+        .rk-mmr-box span { font-size: 0.62rem; color: #9fc3ff; margin-left: 6px; letter-spacing: 2px; }
+        .rk-next { flex: 1; min-width: 140px; font-size: 0.66rem; color: #9fc3ff; }
+        .rk-next-bar { display: block; height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; margin-top: 5px; overflow: hidden; }
+        .rk-next-bar b { display: block; height: 100%; background: linear-gradient(90deg, #ffd257, #ff5a3c); border-radius: 3px; transition: width 0.4s; }
+        .rk-rules { list-style: none; font-size: 0.7rem; color: #b9c9e8; line-height: 1.75; letter-spacing: 0.5px; }
+        .rk-rules li::before { content: '▸ '; color: #ffd257; }
+        .rk-table { width: 100%; border-collapse: collapse; font-size: 0.7rem; }
+        .rk-table td { padding: 4px 6px; border-bottom: 1px solid rgba(120,160,230,0.14); color: #b9c9e8; }
+        .rk-table td:last-child { text-align: right; font-family: 'Courier New', monospace; font-weight: 800; }
+        .rk-table .pos { color: #7dffab; }
+        .rk-table .neg { color: #ff8f8f; }
+        .rk-tier-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+        .rk-tier-list span {
+            font-size: 0.58rem; padding: 3px 8px; border-radius: 999px;
+            background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.14);
+            color: #cfe0ff; letter-spacing: 1px;
+        }
+        .rk-tier-list span.cur { background: rgba(255,210,87,0.18); border-color: rgba(255,210,87,0.55); color: #ffe9a8; }
+        .rk-board { max-height: 30vh; overflow-y: auto; scrollbar-width: thin; padding-right: 2px; }
+        .rk-board::-webkit-scrollbar { width: 5px; }
+        .rk-board::-webkit-scrollbar-thumb { background: rgba(140,180,255,0.35); border-radius: 3px; }
+        .rk-brow {
+            display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 9px;
+            background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.07);
+            margin-bottom: 5px; font-size: 0.72rem;
+        }
+        .rk-brow.top { background: linear-gradient(135deg, rgba(255,210,87,0.16), rgba(255,90,60,0.10)); border-color: rgba(255,210,87,0.4); }
+        .rk-brow.replay { cursor: pointer; touch-action: none; }
+        .rk-brow.replay:active { transform: scale(0.99); }
+        .rk-brow .rb-r {
+            flex: 0 0 24px; height: 24px; border-radius: 50%; display: flex; align-items: center;
+            justify-content: center; font-weight: 900; font-size: 0.68rem; background: rgba(255,255,255,0.1);
+        }
+        .rk-brow.top .rb-r { background: linear-gradient(135deg, #ffd257, #ff5a3c); color: #241400; }
+        .rk-brow .rb-n { flex: 1; font-weight: 800; letter-spacing: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .rk-brow .rb-sub { font-size: 0.58rem; opacity: 0.55; letter-spacing: 1px; }
+        .rk-brow .rb-s { font-family: 'Courier New', monospace; color: #ffd257; font-weight: 900; }
+        .rk-brow .rb-badge {
+            font-size: 0.58rem; padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+            background: rgba(125,255,171,0.14); color: #7dffab; border: 1px solid rgba(125,255,171,0.35);
+        }
+        .rk-brow.bad { border-color: rgba(255,90,90,0.5); }
+        .rk-brow.bad .rb-badge { background: rgba(255,90,90,0.16); color: #ffb0b0; border-color: rgba(255,90,90,0.45); }
+        .rk-report { font-size: 0.64rem; color: #ffb0b0; margin-top: 6px; line-height: 1.7; letter-spacing: 0.5px; }
+        .rk-report:empty { display: none; }
+        #rk-replay {
+            width: 100%; height: 180px; background: rgba(6,10,22,0.92);
+            border: 1px solid rgba(120,160,230,0.3); border-radius: 10px; display: block;
+        }
+        .ranked-foot { display: flex; flex-direction: column; gap: 7px; align-items: center; }
+        .rk-ac { font-size: 0.65rem; color: #9fc3ff; letter-spacing: 1px; text-align: center; }
+        #ranked-start {
+            width: min(420px, 90%); padding: 13px; border: 0; border-radius: 12px; cursor: pointer;
+            font-weight: 900; font-size: 1rem; letter-spacing: 6px; color: #fff;
+            background: linear-gradient(135deg, rgba(255,90,40,0.92), rgba(200,20,90,0.92));
+            box-shadow: 0 10px 30px rgba(255,110,50,0.35); touch-action: none;
+            transition: transform 0.12s;
+        }
+        #ranked-start:active { transform: scale(0.97); }
+
+        /* ===== 好友面板 ===== */
+        #friends-panel .fr-wrap { margin: auto; display: flex; flex-direction: column; gap: 9px; width: min(560px, 94vw); }
+        .fr-me {
+            display: flex; align-items: center; gap: 10px;
+            background: linear-gradient(135deg, rgba(255,210,87,0.14), rgba(255,90,60,0.10));
+            border: 1px solid rgba(255,210,87,0.45); border-radius: 12px; padding: 10px 14px;
+        }
+        .fr-me-lbl { font-size: 0.7rem; color: #9fc3ff; letter-spacing: 2px; flex: 0 0 auto; }
+        .fr-me b {
+            flex: 1; font-family: 'Courier New', monospace; font-size: 1.25rem; letter-spacing: 3px;
+            color: #ffd257; text-align: center; user-select: all; -webkit-user-select: all;
+        }
+        .fr-me button {
+            border: 0; border-radius: 8px; padding: 6px 12px; background: #2f6fd8; color: #fff;
+            font-weight: 800; font-size: 0.72rem; cursor: pointer; touch-action: none;
+        }
+        .fr-hint { font-size: 0.66rem; color: #7d95c4; line-height: 1.6; letter-spacing: 0.5px; }
+        .fr-hint b { color: #ffd257; }
+        .fr-add-row { display: flex; gap: 8px; }
+        .fr-add-row input {
+            flex: 1; min-width: 0; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 8px; color: #7dffab; font-weight: 800; letter-spacing: 3px; text-transform: uppercase;
+            padding: 9px 12px; outline: none; font-size: 0.9rem; font-family: 'Courier New', monospace;
+        }
+        .fr-add-row input:focus { border-color: #7dffab; box-shadow: 0 0 10px rgba(125,255,171,0.25); }
+        .fr-add-row button {
+            border: 0; border-radius: 8px; padding: 9px 14px; background: #1f9e57; color: #fff;
+            font-weight: 800; font-size: 0.78rem; cursor: pointer; letter-spacing: 1px; touch-action: none; flex: 0 0 auto;
+        }
+        .fr-list { display: flex; flex-direction: column; gap: 7px; max-height: 44vh; overflow-y: auto; scrollbar-width: thin; padding-right: 2px; }
+        .fr-list::-webkit-scrollbar { width: 5px; }
+        .fr-list::-webkit-scrollbar-thumb { background: rgba(140,180,255,0.35); border-radius: 3px; }
+        .fr-empty { text-align: center; font-size: 0.7rem; color: #5d7195; padding: 18px 0; letter-spacing: 1px; }
+        .fr-row {
+            background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.09);
+            border-radius: 11px; padding: 9px 11px;
+        }
+        .fr-row-top { display: flex; align-items: center; gap: 8px; }
+        .fr-dot { width: 9px; height: 9px; border-radius: 50%; background: #555; flex: 0 0 auto; box-shadow: 0 0 6px rgba(255,255,255,0.15); }
+        .fr-dot.on { background: #4dff9a; box-shadow: 0 0 8px rgba(77,255,154,0.8); }
+        .fr-dot.probing { background: #ffd257; animation: frBlink 0.9s infinite alternate; }
+        @keyframes frBlink { from { opacity: 0.35; } to { opacity: 1; } }
+        .fr-name { font-weight: 800; font-size: 0.82rem; letter-spacing: 1px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .fr-code { font-family: 'Courier New', monospace; font-size: 0.66rem; color: #9fc3ff; letter-spacing: 1px; }
+        .fr-status { font-size: 0.6rem; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,0.08); color: #8fa3c8; letter-spacing: 1px; flex: 0 0 auto; }
+        .fr-status.on { background: rgba(77,255,154,0.14); color: #4dff9a; border: 1px solid rgba(77,255,154,0.4); }
+        .fr-del { border: 0; background: none; color: #8a5a5a; font-size: 0.85rem; cursor: pointer; padding: 2px 5px; touch-action: none; }
+        .fr-del:active { color: #ff6a6a; }
+        .fr-acts { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+        .fr-acts button {
+            flex: 1; min-width: 76px; border: 0; border-radius: 8px; padding: 7px 6px;
+            font-size: 0.68rem; font-weight: 800; letter-spacing: 1px; cursor: pointer;
+            background: rgba(120,160,230,0.16); color: #cfe0ff; border: 1px solid rgba(120,160,230,0.35);
+            touch-action: none; transition: transform 0.1s;
+        }
+        .fr-acts button:active { transform: scale(0.96); }
+        .fr-acts button.prime { background: linear-gradient(135deg, rgba(255,90,40,0.85), rgba(200,20,90,0.85)); color: #fff; border-color: transparent; }
+        .fr-acts button:disabled { opacity: 0.4; }
+        .fr-wl { font-size: 0.58rem; color: #7d95c4; margin-top: 5px; letter-spacing: 1px; }
         #shop-list {
             display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
             gap: 10px; margin-top: 12px; max-height: 48vh; overflow-y: auto; padding: 4px;
@@ -752,7 +951,8 @@
 
         #top-bar {
             position: absolute; top: 0; left: 0; right: 0;
-            padding: max(7px, env(safe-area-inset-top, 7px)) 219px 7px 9px;
+            /* 右侧只给顶部一排圆按钮让位（≤129px），视角/挡位按钮已移到第二行，避免挡住车名等级 */
+            padding: max(7px, env(safe-area-inset-top, 7px)) 145px 7px 9px;
             display: flex; justify-content: space-between; align-items: flex-start;
             pointer-events: none; z-index: 100;
         }
@@ -843,8 +1043,52 @@
             opacity: 0; transition: opacity 0.35s; text-align: center; max-width: 90vw;
         }
 
+        /* ===== 击败对手后的战利品二选一（屏幕下方居中） ===== */
+        #loot-choice {
+            position: absolute; left: 50%; bottom: max(20px, calc(env(safe-area-inset-bottom, 0px) + 16px));
+            transform: translate(-50%, 24px); z-index: 260;
+            display: none; flex-direction: column; align-items: center; gap: 8px;
+            padding: 12px 16px 9px; border-radius: 16px;
+            background: rgba(6,9,20,0.88); border: 1px solid rgba(255,200,90,0.5);
+            box-shadow: 0 14px 44px rgba(0,0,0,0.6), 0 0 30px rgba(255,150,50,0.28);
+            backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+            opacity: 0; transition: opacity 0.28s, transform 0.28s;
+            pointer-events: auto; max-width: 94vw;
+        }
+        #loot-choice.show { display: flex; opacity: 1; transform: translate(-50%, 0); }
+        #loot-choice .lc-title {
+            font-size: 0.8rem; font-weight: 800; letter-spacing: 2px; color: #ffd9a0;
+            white-space: nowrap;
+        }
+        #loot-choice .lc-btns { display: flex; gap: 10px; }
+        #loot-choice .lc-btn {
+            display: flex; flex-direction: column; align-items: center; gap: 1px;
+            min-width: 128px; padding: 9px 14px; border-radius: 12px; cursor: pointer;
+            border: 2px solid rgba(255,255,255,0.24); user-select: none;
+            transition: transform 0.14s, box-shadow 0.14s, border-color 0.14s;
+            -webkit-tap-highlight-color: transparent;
+        }
+        #loot-choice .lc-btn:active { transform: scale(0.94); }
+        #loot-choice .lc-btn .lc-ic { font-size: 1.05rem; }
+        #loot-choice .lc-btn .lc-main { font-size: 0.78rem; font-weight: 900; letter-spacing: 1px; color: #fff; }
+        #loot-choice .lc-btn .lc-sub { font-size: 0.6rem; font-weight: 800; letter-spacing: 1px; opacity: 0.85; }
+        #loot-choice .lc-btn.take {
+            background: linear-gradient(135deg, rgba(255,90,60,0.5), rgba(160,30,60,0.55));
+            border-color: rgba(255,130,90,0.7);
+            box-shadow: 0 0 18px rgba(255,90,60,0.3);
+        }
+        #loot-choice .lc-btn.take .lc-sub { color: #ffd0c0; }
+        #loot-choice .lc-btn.up {
+            background: linear-gradient(135deg, rgba(60,150,255,0.45), rgba(30,70,190,0.55));
+            border-color: rgba(110,180,255,0.7);
+            box-shadow: 0 0 18px rgba(60,140,255,0.3);
+        }
+        #loot-choice .lc-btn.up .lc-sub { color: #cfe6ff; }
+        #loot-choice .lc-tip { font-size: 0.55rem; color: rgba(255,255,255,0.45); letter-spacing: 1.5px; }
+
         #kill-feed {
-            position: absolute; top: 68px; right: 10px; z-index: 240;
+            /* 下移到视角/挡位按钮行之下，避免击杀播报盖住按钮 */
+            position: absolute; top: 96px; right: 10px; z-index: 240;
             width: min(262px, 52vw); display: none; flex-direction: column; gap: 5px;
             pointer-events: none;
         }
@@ -968,7 +1212,9 @@
         #sound-btn.pressed { background: rgba(255,170,0,0.45); transform: scale(0.92); }
 
         #view-btn, #gear-mode-btn {
-            position: absolute; top: max(7px, env(safe-area-inset-top, 7px));
+            position: absolute;
+            /* 第二行：放在顶部圆按钮下方，彻底让开 top-bar 里的车名/等级信息 */
+            top: max(49px, calc(env(safe-area-inset-top, 7px) + 42px));
             width: 36px; height: 36px; border-radius: 50%; background: rgba(0,0,0,0.48);
             border: 2px solid rgba(255,255,255,0.22); backdrop-filter: blur(8px);
             -webkit-backdrop-filter: blur(8px); display: flex; align-items: center;
@@ -977,7 +1223,7 @@
             transition: all 0.15s; letter-spacing: 0.5px;
         }
         #view-btn {
-            right: 177px; width: auto; min-width: 98px; padding: 0 13px;
+            right: 9px; width: auto; min-width: 98px; padding: 0 13px;
             gap: 7px; border-radius: 20px; font-size: 0.7rem; letter-spacing: 1.5px;
             background: rgba(8,10,16,0.62); border-color: rgba(255,255,255,0.32);
             box-shadow: 0 4px 14px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.2);
@@ -985,7 +1231,7 @@
         #view-btn .vb-ic { font-size: 0.95rem; filter: drop-shadow(0 1px 3px rgba(0,0,0,0.6)); }
         #view-btn .vb-txt { font-weight: 800; white-space: nowrap; }
         #view-btn.pressed { background: rgba(255,170,0,0.45); }
-        #gear-mode-btn { right: 135px; }
+        #gear-mode-btn { right: 113px; }
         #gear-mode-btn.manual { background: rgba(255,120,0,0.55); border-color: rgba(255,190,80,0.6); color: #ffe9b0; }
         #view-btn.pressed, #gear-mode-btn.pressed { background: rgba(255,170,0,0.45); transform: scale(0.92); }
         .shift-btn {
@@ -1236,8 +1482,50 @@
             .top-chip .val { font-size: 0.78rem; }
             #h2h-countdown { font-size: clamp(2.8rem, 13vw, 4.3rem); }
         }
-        #more-menu { display: none; }
-        #more-menu.open { display: block; }
+        /* ===== 更多玩法弹窗：固定居中，内容再多也只在窗口内部翻页滚动，绝不溢出屏幕 ===== */
+        #more-menu {
+            display: none;
+            position: fixed; inset: 0; z-index: 4500;
+            background: rgba(4,6,14,0.72);
+            backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+            align-items: center; justify-content: center;
+            padding: max(14px, env(safe-area-inset-top, 14px)) 14px max(14px, env(safe-area-inset-bottom, 14px));
+            overflow: hidden;
+        }
+        #more-menu.open { display: flex; }
+        #more-menu .more-panel {
+            width: min(600px, 96vw);
+            max-height: min(80vh, 700px);
+            display: flex; flex-direction: column;
+            background: rgba(9,13,28,0.97);
+            border: 1px solid rgba(120,160,230,0.45);
+            border-radius: 18px; overflow: hidden;
+            box-shadow: 0 26px 70px rgba(0,0,0,0.65), 0 0 46px rgba(255,130,60,0.14);
+            animation: morePop 0.28s cubic-bezier(0.2,0.8,0.3,1);
+        }
+        @keyframes morePop { from { opacity: 0; transform: translateY(18px) scale(0.96); } to { opacity: 1; transform: none; } }
+        #more-menu .more-head {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 12px 16px; border-bottom: 1px solid rgba(120,160,230,0.3);
+            background: rgba(16,22,44,0.98);
+            font-weight: 800; letter-spacing: 3px; color: #ffd257; flex: 0 0 auto;
+        }
+        #more-menu .more-close {
+            width: 30px; height: 30px; border: 0; border-radius: 8px; cursor: pointer;
+            background: #b8352b; color: #fff; font-weight: 800; font-size: 1rem; line-height: 1;
+        }
+        #more-menu .more-scroll {
+            overflow-y: auto; overscroll-behavior: contain;
+            -webkit-overflow-scrolling: touch;
+            padding: 12px 14px 16px;
+            display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px;
+            scrollbar-width: thin;
+        }
+        #more-menu .more-scroll::-webkit-scrollbar { width: 6px; }
+        #more-menu .more-scroll::-webkit-scrollbar-thumb { background: rgba(140,180,255,0.35); border-radius: 3px; }
+        #more-menu .more-scroll .menu-sec { grid-column: 1 / -1; }
+        #more-menu .more-scroll .menu-btn { font-size: 0.85rem; padding: 11px 8px; letter-spacing: 1px; }
+        #more-menu .more-scroll .menu-btn .icon { font-size: 1.15rem; }
         #menu-more .btn-content { color: #ffd257; font-weight: 800; }
         #menu-more.open .icon { transform: rotate(45deg); transition: transform .2s; }
 
@@ -1346,6 +1634,9 @@
                 <div class="btn-content">更多游玩方式</div>
             </div>
             <div id="more-menu">
+                <div class="more-panel">
+                    <div class="more-head"><span>更多游玩方式</span><button class="more-close" aria-label="关闭">✕</button></div>
+                    <div class="more-scroll">
                 <div class="menu-sec">竞速挑战</div>
                 <div class="menu-btn" id="menu-timer">
                     <span class="icon">⏱️</span>
@@ -1367,6 +1658,10 @@
                 <div class="menu-btn" id="menu-online">
                     <span class="icon">🌐</span>
                     <div class="btn-content">联机游戏</div>
+                </div>
+                <div class="menu-btn" id="menu-friends">
+                    <span class="icon">👥</span>
+                    <div class="btn-content">好友联机<div class="btn-sub">搜 ID 加好友 · 在线 · 单挑对拼</div></div>
                 </div>
                 <div class="menu-btn" id="menu-shop">
                     <span class="icon">🛍️</span>
@@ -1395,6 +1690,8 @@
                 <div class="menu-btn" id="menu-settings">
                     <span class="icon">⚙️</span>
                     <div class="btn-content">游戏设置</div>
+                </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -1598,6 +1895,76 @@
         <div class="panel-close" id="lb-close">返回</div>
     </div>
 
+    <!-- ===== 淘汰之王开局：全图展示 + 空降入场动画 ===== -->
+    <div id="elim-intro">
+        <div class="ei-card">
+            <div class="ei-title">👑 淘汰之王 · 空降入场</div>
+            <div class="ei-map-box"><canvas id="ei-map" width="512" height="512"></canvas></div>
+            <div class="ei-sub" id="ei-sub">正在锁定空降坐标…</div>
+        </div>
+    </div>
+
+    <!-- ===== 排位赛大厅：昵称 / 规则 / 分明细 / 排位榜 / 回放 / 反作弊 / 开始排位 ===== -->
+    <div id="ranked-panel" class="game-menu">
+        <div class="ranked-wrap">
+            <div class="gm-head"><span>🏆 排位赛 · 竞技大厅</span><button class="gm-close" id="ranked-close">✕</button></div>
+            <div class="ranked-body">
+                <section class="rk-card rk-id-card">
+                    <div class="rk-nick-row">
+                        <label>车手昵称</label>
+                        <input type="text" id="ranked-name" maxlength="14" placeholder="输入昵称">
+                        <button id="ranked-name-save">保存</button>
+                    </div>
+                    <div class="rk-tier-row">
+                        <span class="rk-tier-badge" id="rk-tier-badge">青铜</span>
+                        <div class="rk-mmr-box">
+                            <b id="rk-mmr-num">1200</b><span>排位分</span>
+                        </div>
+                        <div class="rk-next"><span id="rk-next-txt">距白银还差 200 分</span>
+                            <i class="rk-next-bar"><b id="rk-next-fill" style="width:0%"></b></i>
+                        </div>
+                    </div>
+                </section>
+                <div class="rk-two">
+                    <section class="rk-card">
+                        <h3>📜 排位规则</h3>
+                        <ul class="rk-rules">
+                            <li>每局 40 名车手同场淘汰赛，圈外持续掉血，最后存活者夺冠</li>
+                            <li>比赛全程反作弊监测：异常速度 / 瞬移 / 异常完赛时长都会被判定</li>
+                            <li>成绩无效不扣分，但会全榜通报；三次通报将禁赛本机 24 小时</li>
+                            <li>掉段保护：单局最多扣 30 分；周末双倍积分</li>
+                        </ul>
+                    </section>
+                    <section class="rk-card">
+                        <h3>💎 排位分明细</h3>
+                        <table class="rk-table">
+                            <tr><td>夺冠</td><td class="pos">+32 起</td></tr>
+                            <tr><td>每淘汰 1 人</td><td class="pos">+3</td></tr>
+                            <tr><td>未夺冠</td><td class="neg">-18 起</td></tr>
+                            <tr><td>排位光柱</td><td class="pos">+20 / 个</td></tr>
+                            <tr><td>单局下限</td><td class="neg">-30</td></tr>
+                        </table>
+                        <div class="rk-tier-list" id="rk-tier-list"></div>
+                    </section>
+                </div>
+                <section class="rk-card">
+                    <h3>🥇 排位榜 <span class="rk-hint">（前三名可点开精彩回放）</span></h3>
+                    <div class="rk-board" id="rk-board"></div>
+                    <div class="rk-report" id="rk-report"></div>
+                </section>
+                <section class="rk-card">
+                    <h3>🎬 精彩回放 <span class="rk-hint" id="rk-replay-title">—</span></h3>
+                    <canvas id="rk-replay" width="640" height="180"></canvas>
+                    <div class="rk-hint" style="text-align:center;">点击排位榜前三名切换回放 · 绿点为发车，红点为最终位置</div>
+                </section>
+            </div>
+            <div class="ranked-foot">
+                <div class="rk-ac">🛡️ 反作弊已开启 · 异常成绩无效并全榜通报</div>
+                <button id="ranked-start">开始排位</button>
+            </div>
+        </div>
+    </div>
+
     <div id="top-bar">
         <div class="top-chip" id="zone-chip"><span class="lbl">圈外</span><span class="val" id="zone-val">安全</span></div>
         <div class="top-chip" id="terrain-chip"><span class="lbl">地形</span><span class="val" id="terrain-val">柏油路</span></div>
@@ -1629,6 +1996,24 @@
     </div>
 
     <div id="status-message">淘汰之王</div>
+
+    <!-- 击败对手后的战利品二选一：夺取对方车（不管等级）或升一级车（更高一级） -->
+    <div id="loot-choice">
+        <div class="lc-title">🏁 击败 <span id="lc-opp">对手</span> · 选择战利品</div>
+        <div class="lc-btns">
+            <div class="lc-btn take" id="lc-take">
+                <span class="lc-ic">🚗</span>
+                <span class="lc-main">夺取对方车</span>
+                <span class="lc-sub" id="lc-take-sub">Lv.1</span>
+            </div>
+            <div class="lc-btn up" id="lc-up">
+                <span class="lc-ic">⬆️</span>
+                <span class="lc-main">升一级车</span>
+                <span class="lc-sub" id="lc-up-sub">Lv.2</span>
+            </div>
+        </div>
+        <div class="lc-tip">8 秒未选择默认升一级</div>
+    </div>
 
     <div id="kill-feed"></div>
 
@@ -1717,6 +2102,24 @@
         </div>
         <div id="online-log"></div>
         <div id="online-close-btn">关闭</div>
+    </div>
+
+    <!-- ===== 好友系统：自定义 ID / 在线状态 / 搜 ID 加好友 / 联机漫游 / 单挑 / 对拼 ===== -->
+    <div id="friends-panel" class="game-menu">
+        <div class="fr-wrap">
+            <div class="gm-head"><span>👥 好友 · ID 联机</span><button class="gm-close" id="friends-close">✕</button></div>
+            <div class="fr-me">
+                <span class="fr-me-lbl">我的 ID</span>
+                <b id="fr-my-code">------</b>
+                <button id="fr-copy">复制</button>
+            </div>
+            <div class="fr-hint">把 ID 发给好友 → 对方「搜 ID 加好友」→ 好友用<b>他的 ID</b> 创建房间后，即可申请联机漫游 / 1v1 单挑 / 对拼</div>
+            <div class="fr-add-row">
+                <input type="text" id="fr-search" maxlength="12" placeholder="输入好友 ID（如 K7QM2X8）">
+                <button id="fr-add-btn">搜 ID 加好友</button>
+            </div>
+            <div class="fr-list" id="fr-list"></div>
+        </div>
     </div>
 
     

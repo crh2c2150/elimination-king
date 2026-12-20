@@ -8,7 +8,7 @@ import os
 import re
 import sys
 
-EXPECT_MD5 = "ea5e46732d24c3159f36e1f088280f12"
+EXPECT_MD5 = "0c08416159f5b0f70c923137bcb486dd"
 OUT = "淘汰之王.html"
 
 # 音频分片不进主脚本：改以 <script type="text/plain"> 原文存放，
@@ -222,15 +222,22 @@ PROGRESS_JS = """<script>
         if (sum > TOTAL) sum = TOTAL;
         return [sum, TOTAL];
     };
+    var lastTxt = '';
     var timer = setInterval(function () {
         try {
             if (el.classList.contains('done')) { clearInterval(timer); return; }
+            /* 游戏侧统一进度引擎接管后本定时器退让，避免两套文案互相覆盖 */
+            if (window.__fhGameTicker) { clearInterval(timer); return; }
             if (el.textContent.indexOf('\u6b63\u5728\u52a0\u8f7d') !== 0) { clearInterval(timer); return; }
             var sum = Math.max(loaded, perfBytes());
             if (sum > TOTAL) sum = TOTAL;
-            var pct = Math.round(sum * 100 / TOTAL);
-            el.textContent = '\u6b63\u5728\u52a0\u8f7d\u6e38\u620f\u8d44\u6e90\u2026 ' +
+            /* 下载阶段只占总进度的 66%，剩余 34% 留给游戏侧的解压/生成/构建阶段，
+               保证交接时百分比平滑衔接、不倒退 */
+            var pct = Math.round(sum * 66 / TOTAL);
+            var txt = '\u6b63\u5728\u52a0\u8f7d\u6e38\u620f\u8d44\u6e90\u2026 ' +
                 (sum / 1048576).toFixed(1) + ' / ' + (TOTAL / 1048576).toFixed(1) + ' MB \uff08' + pct + '%\uff09';
+            /* 内容没变不写 DOM：每次写入都触发软件渲染下的整页重光栅，白白拖慢加载 */
+            if (txt !== lastTxt) { lastTxt = txt; el.textContent = txt; }
         } catch (e) { clearInterval(timer); }
     }, 200);
 })();

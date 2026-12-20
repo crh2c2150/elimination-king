@@ -266,7 +266,7 @@
             }
             function perfTick() {
                 if (!fpsEl) fpsEl = document.getElementById('fps-val');
-                var t = performance.now();
+                var t = (window.performance && performance.now) ? performance.now() : Date.now();
                 if (PERF.last) {
                     var d = (t - PERF.last) / 1000;
                     if (d > 0 && d < 2) { PERF.winT += d; PERF.winN++; }
