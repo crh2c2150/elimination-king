@@ -1421,6 +1421,108 @@
                 }
             }
 
+            /* 路基护坡：路贴着水面时抬高路床、把紧贴路缘的水格改成砾石坡脚，
+               消除「路面直接浮在水面上」的观感（图1-①）。
+               水陆原本几乎同高（水≈0.2m、路≈0.2m），只改颜色不改高度就会
+               看起来像把沥青铺在浴缸里；这里把路床抬到水面之上并沿路网
+               扩散出引道缓坡，两端自然接回原地面。 */
+            function roadShoreEmbank() {
+                var N = ROAD_N, n = N * N;
+                var roadIdx = [];
+                for (var i0 = 0; i0 < n; i0++) if (W15d[i0] === 0) roadIdx.push(i0);
+                if (!roadIdx.length) return;
+                var raise = new Float32Array(n);     /* 路面格抬升量（分米） */
+                var tgt = new Float32Array(n);       /* 贴水格的保底抬升量 */
+                var anyWet = false;
+                for (var r = 0; r < roadIdx.length; r++) {
+                    var i = roadIdx[r];
+                    var zi = (i / N) | 0, xi = i - zi * N;
+                    var wMax = -1e9, wCnt = 0, near = 0;
+                    for (var dz = -3; dz <= 3; dz++) {
+                        var zz = zi + dz; if (zz < 0 || zz >= N) continue;
+                        for (var dx = -3; dx <= 3; dx++) {
+                            var xx = xi + dx; if (xx < 0 || xx >= N) continue;
+                            var ni = zz * N + xx;
+                            if (W15t[ni] !== 11) continue;
+                            wCnt++;
+                            if (W15h[ni] > wMax) wMax = W15h[ni];
+                            if (dx >= -1 && dx <= 1 && dz >= -1 && dz <= 1) near = 1;
+                        }
+                    }
+                    if (!near || wCnt < 4) continue;
+                    anyWet = true;
+                    /* 四周水越多抬得越高：完全被水包围的路格抬到水面 +1.4m，
+                       既离开水面又保持可驾驶的缓坡 */
+                    var k = wCnt >= 14 ? 1 : (wCnt - 4) / 10;
+                    var target = wMax + 4 + 10 * k;
+                    if (target > W15h[i]) { raise[i] = target - W15h[i]; tgt[i] = raise[i]; }
+                }
+                if (!anyWet) return;
+                /* 沿路网扩散抬升量：贴水格保底、干路格跟随邻居升高，
+                   60 轮扩散≈ 7~9 格（约 100m）的引道缓坡，坡度 ≈2~3% */
+                for (var pass = 0; pass < 60; pass++) {
+                    var changed = false;
+                    for (var r2 = 0; r2 < roadIdx.length; r2++) {
+                        var ci = roadIdx[r2];
+                        var cz = (ci / N) | 0, cx = ci - cz * N;
+                        var s = 0, k2 = 0;
+                        for (var d2z = -1; d2z <= 1; d2z++) {
+                            var z2 = cz + d2z; if (z2 < 0 || z2 >= N) continue;
+                            for (var d2x = -1; d2x <= 1; d2x++) {
+                                if (!d2x && !d2z) continue;
+                                var x2 = cx + d2x; if (x2 < 0 || x2 >= N) continue;
+                                var ni2 = z2 * N + x2;
+                                if (W15d[ni2] !== 0) continue;    /* 只沿路面扩散 */
+                                s += raise[ni2]; k2++;
+                            }
+                        }
+                        if (!k2) continue;
+                        var avg = s / k2;
+                        var nv = tgt[ci] > 0 ? (avg > tgt[ci] ? avg : tgt[ci]) : avg;
+                        if (nv > raise[ci] + 0.05) { raise[ci] = nv; changed = true; }
+                    }
+                    if (!changed) break;
+                }
+                for (var r3 = 0; r3 < roadIdx.length; r3++) {
+                    var i3 = roadIdx[r3];
+                    if (raise[i3] >= 1) W15h[i3] += raise[i3];
+                }
+                /* 路缘放坡：抬高的路床两侧 3 格内让地面跟着降下来，避免出现
+                   「路面悬空」的直立面；贴水两格改成砾石护坡 + 沙滩坡脚，
+                   水不再直接贴着沥青（图1-①）。高架跨水（桥面高出水面
+                   4.5m 以上）保持原样，仍是一座真正的桥。 */
+                var idxGravel = TERRAIN_KEYS.indexOf('gravel');
+                var idxSand = TERRAIN_KEYS.indexOf('sand');
+                for (var r4 = 0; r4 < roadIdx.length; r4++) {
+                    var i4 = roadIdx[r4];
+                    if (raise[i4] < 1) continue;
+                    var z4 = (i4 / N) | 0, x4 = i4 - z4 * N;
+                    var top = W15h[i4];                  /* 抬升后的路床高度（分米） */
+                    var step = raise[i4] / 3.5;          /* 每格允许下降量 */
+                    for (var dz4 = -3; dz4 <= 3; dz4++) {
+                        var zz4 = z4 + dz4; if (zz4 < 0 || zz4 >= N) continue;
+                        for (var dx4 = -3; dx4 <= 3; dx4++) {
+                            var adx = dx4 < 0 ? -dx4 : dx4;
+                            var adz = dz4 < 0 ? -dz4 : dz4;
+                            var dd4 = adx > adz ? adx : adz;      /* 切比雪夫距离 1..3 */
+                            if (!dd4) continue;                   /* 跳过路面自身 */
+                            var xx4 = x4 + dx4; if (xx4 < 0 || xx4 >= N) continue;
+                            var ni4 = zz4 * N + xx4;
+                            var isW4 = (W15t[ni4] === 11);
+                            /* 高架跨水：桥面高出水面 4.5m 以上时，下方水面保持原样 */
+                            if (isW4 && dd4 >= 3) continue;
+                            if (W15d[ni4] === 0 && !isW4) continue;   /* 其它路面不参与放坡 */
+                            var floorH = top - step * dd4;
+                            if (isW4) {
+                                /* 贴水两格 → 砾石护坡 + 沙滩坡脚，水不再贴着沥青 */
+                                W15t[ni4] = (dd4 === 1) ? idxGravel : idxSand;
+                            }
+                            if (floorH > W15h[ni4]) W15h[ni4] = floorH;
+                        }
+                    }
+                }
+            }
+
             /* 立交桥：两条公路干线相交处，把后生成的一条在交叉点附近平滑抬升，
                从另一条上方跨过去（只抬不降，W15h 单位为分米） */
             function roadBuildOverpasses() {
@@ -1777,6 +1879,7 @@
                 /* ---------- 4. 立交桥 + 桥梁 + 路面写回地形类型 ---------- */
                 roadBuildOverpasses();
                 roadBuildBridges();
+                roadShoreEmbank();
                 for (var i5 = 0; i5 < d.length; i5++) {
                     if (d[i5] === 0) W15t[i5] = 0;
                 }
@@ -4837,7 +4940,44 @@
                 document.getElementById('keybind-panel').classList.add('open');
             });
 
-            function startGame(mode, ranked) {
+            /* ---------- 进场过场（菜单 → 赛事的电影化入场） ---------- */
+            var introTipTimer = null;
+            function showIntroOverlay() {
+                var ov = document.getElementById('intro-overlay');
+                if (!ov) return;
+                ov.classList.add('show');
+                var tips = ['正在进入赛事…', '布置开放世界…', '点亮赛道与天气…', '准备发车！'];
+                var ti = 0;
+                var tipEl = document.getElementById('intro-tip');
+                if (tipEl) tipEl.textContent = tips[0];
+                if (introTipTimer) clearInterval(introTipTimer);
+                introTipTimer = setInterval(function () {
+                    ti++;
+                    if (ti >= tips.length) { clearInterval(introTipTimer); introTipTimer = null; return; }
+                    if (tipEl) tipEl.textContent = tips[ti];
+                }, 640);
+            }
+            function hideIntroOverlay() {
+                var ov = document.getElementById('intro-overlay');
+                if (ov) ov.classList.remove('show');
+                if (introTipTimer) { clearInterval(introTipTimer); introTipTimer = null; }
+            }
+
+            function startGame(mode, ranked, _noIntro) {
+                /* 从菜单进入赛事时先播一段过场（「进地图那一刻播一段视频」），
+                   过场期间 begin() 继续等待地图/赛道资源就绪；对局中重开不走这里 */
+                if (window.__fhIntroing) return;
+                var _hsEl = document.getElementById('home-screen');
+                if (!_noIntro && _hsEl && !_hsEl.classList.contains('hidden')) {
+                    window.__fhIntroing = true;
+                    showIntroOverlay();
+                    setTimeout(function () {
+                        hideIntroOverlay();
+                        window.__fhIntroing = false;
+                        startGame(mode, ranked, true);   /* 过场只播一次，二次调用直接进正题 */
+                    }, 1900);
+                    return;
+                }
                 preloadModelTextures();
                 gameMode = mode;
                 rankedMatch = !!ranked;
@@ -5157,8 +5297,15 @@
                 feedReset();
             }
 
+            var sparkCd = 0;                 /* 火花全局节流计时（秒） */
             function spawnParticles(x, z, y, terrainType, intensity, kind) {
                 if (particles.length > 140) return;
+                /* 火花全局节流：撞墙/碰撞每帧都会触发，不节流就会像图1
+                   那样在楼边刷出一大片悬浮的橙色光点 */
+                if (kind === 'spark') {
+                    if (sparkCd > 0) return;
+                    sparkCd = 0.14;
+                }
                 if (W15m) {
                     var _mi = w15Idx(x, z);
                     if (W15m[_mi] > 72 && (terrainType === 'grass' || terrainType === 'dirt')) terrainType = 'mud';
@@ -5240,6 +5387,7 @@
             }
 
             function updateParticles(dt) {
+                if (sparkCd > 0) sparkCd -= dt;
                 for (var i = particles.length - 1; i >= 0; i--) {
                     var p = particles[i];
                     var drag = Math.pow(p.kind === 'spark' ? 0.975 : 0.93, dt * 60);
@@ -9409,6 +9557,66 @@
                 mmBase = cv;
             }
 
+            /* 主页背景地图：把世界底图铺满全屏，叠暗色蒙版保证文字可读，
+               并标出城镇点位——满足「加载完成后背景是地图」的要求 */
+            function renderMenuMap() {
+                var cv = document.getElementById('menu-map');
+                if (!cv || !mmBase) return;
+                var dpr = Math.min(1.5, window.devicePixelRatio || 1);
+                var w = Math.max(320, Math.floor(window.innerWidth * dpr));
+                var h = Math.max(320, Math.floor(window.innerHeight * dpr));
+                if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+                var g = cv.getContext('2d');
+                g.clearRect(0, 0, w, h);
+                /* 正方形世界图 → 视口 cover 铺满（中心裁切） */
+                var s = Math.max(w / mmBase.width, h / mmBase.height) * 1.12;
+                var dw = mmBase.width * s, dh = mmBase.height * s;
+                g.drawImage(mmBase, (w - dw) / 2, (h - dh) / 2, dw, dh);
+                /* 城镇点 + 名字（按当前世界数据标注） */
+                if (roadTowns && roadTowns.length) {
+                    var span = WORLD_SIZE * 2;
+                    for (var i = 0; i < roadTowns.length; i++) {
+                        var t = roadTowns[i];
+                        var mx = ((t.x + WORLD_SIZE) / span) * dw + (w - dw) / 2;
+                        var my = ((WORLD_SIZE - t.z) / span) * dh + (h - dh) / 2;
+                        g.beginPath();
+                        g.arc(mx, my, 3.2 * dpr, 0, Math.PI * 2);
+                        g.fillStyle = 'rgba(255,190,90,0.95)';
+                        g.fill();
+                        g.beginPath();
+                        g.arc(mx, my, 7 * dpr, 0, Math.PI * 2);
+                        g.strokeStyle = 'rgba(255,170,70,0.4)';
+                        g.lineWidth = 1.4 * dpr;
+                        g.stroke();
+                        if (t.name && dw > 900) {
+                            g.font = '600 ' + (10.5 * dpr) + 'px "Segoe UI","Microsoft YaHei",sans-serif';
+                            g.textAlign = 'left'; g.textBaseline = 'middle';
+                            g.fillStyle = 'rgba(255,235,205,0.92)';
+                            g.shadowColor = 'rgba(0,0,0,0.9)';
+                            g.shadowBlur = 4 * dpr;
+                            g.fillText(t.name, mx + 9 * dpr, my - 1 * dpr);
+                            g.shadowBlur = 0;
+                        }
+                    }
+                }
+                /* 暗色蒙版：顶部最深（logo/按钮区），中部透气 */
+                var lg = g.createLinearGradient(0, 0, 0, h);
+                lg.addColorStop(0, 'rgba(5,7,16,0.88)');
+                lg.addColorStop(0.42, 'rgba(6,8,18,0.60)');
+                lg.addColorStop(1, 'rgba(4,5,12,0.90)');
+                g.fillStyle = lg; g.fillRect(0, 0, w, h);
+                /* 与主页呼应的橙色微光 */
+                var rg = g.createRadialGradient(w * 0.78, -h * 0.12, 0, w * 0.78, -h * 0.12, Math.max(w, h) * 0.75);
+                rg.addColorStop(0, 'rgba(255,120,50,0.18)');
+                rg.addColorStop(1, 'rgba(255,120,50,0)');
+                g.fillStyle = rg; g.fillRect(0, 0, w, h);
+            }
+            window.addEventListener('resize', function () {
+                if (!document.getElementById('home-screen') ||
+                    document.getElementById('home-screen').classList.contains('hidden')) return;
+                renderMenuMap();
+            });
+
             function drawMinimap() {
                 var ctx2 = mmCtx;
                 var ms = MM_SIZE / 200;
@@ -9627,7 +9835,7 @@
                 zoneRing: null, zoneWall: null, zoneNext: null, cpRings: null,
                 player: null, pshadow: null, opps: [], remotes: [], drops: [], boards: [], blds: [],
                 railBeam: null, railPost: null, exitSigns: null, exitPost: null, bldSigns: null,
-                pedBody: null, pedHead: null, pedLeg: null,
+                pedBody: null, pedHead: null, pedLeg: null, rock: null,
                 trunk: null, leaf: [null, null, null]
             };
             var _v3 = null, _dummy = null;
@@ -9722,22 +9930,39 @@
                     g.beginPath(); g.arc(mx2 - 4, my2 - 3, 3, 0, Math.PI * 2); g.fill();
                     g.beginPath(); g.arc(mx2 + 5, my2 + 4, 2, 0, Math.PI * 2); g.fill();
                 }
-                var ci = Math.floor(dayProgress * 100000);
-                for (var k = 0; k < 24; k++) {
-                    var rx = noiseHash(k * 13 + 1, ci % 97) * w;
-                    var ry = 16 + noiseHash(k * 7 + 5, ci % 89) * h * 0.38;
-                    var rw = 55 + noiseHash(k * 3 + 9, ci % 53) * 175;
-                    var rcA = 0.14 + 0.2 * colors.sunIntensity;
-                    g.fillStyle = 'rgba(255,255,255,' + rcA.toFixed(3) + ')';
+                /* 积云：三层堆叠（云底灰蓝 / 云体白 / 云顶受光），位置固定缓慢漂移，
+                   避免旧版按帧随机导致的云层闪烁；观感对齐 FH6 的立体云 */
+                var sunUp = colors.sunIntensity;
+                var drift = (dayProgress * 2.2) % 1;
+                for (var k = 0; k < 34; k++) {
+                    var cseed = noiseHash(k * 13 + 1, 7);
+                    var depth = noiseHash(k * 7 + 5, 89);              /* 0 近 → 1 远 */
+                    var rx = ((cseed + drift) % 1) * w;
+                    var ry = 14 + depth * h * 0.30 + 10;
+                    var rw = (72 + noiseHash(k * 3 + 9, 53) * 165) * (1 - depth * 0.45);
+                    var baseA = (0.30 + 0.34 * sunUp) * (1 - depth * 0.5);
+                    if (baseA < 0.05) continue;
+                    /* 云底：偏灰蓝，压出体积感 */
+                    g.fillStyle = 'rgba(166,180,208,' + (baseA * 0.52).toFixed(3) + ')';
                     for (var ox = -1; ox <= 1; ox++) {
                         g.beginPath();
-                        g.ellipse(rx + ox * w, ry, rw, rw * 0.28, 0, 0, Math.PI * 2);
+                        g.ellipse(rx + ox * w, ry + rw * 0.11, rw, rw * 0.23, 0, 0, Math.PI * 2);
                         g.fill();
                     }
-                    g.fillStyle = 'rgba(255,255,255,' + (rcA * 0.7).toFixed(3) + ')';
+                    /* 云体 */
+                    g.fillStyle = 'rgba(252,253,255,' + baseA.toFixed(3) + ')';
                     for (var ox2 = -1; ox2 <= 1; ox2++) {
                         g.beginPath();
-                        g.ellipse(rx + ox2 * w - rw * 0.2, ry - rw * 0.16, rw * 0.55, rw * 0.19, 0, 0, Math.PI * 2);
+                        g.ellipse(rx + ox2 * w, ry, rw * 0.9, rw * 0.26, 0, 0, Math.PI * 2);
+                        g.fill();
+                    }
+                    /* 云顶受光面：更亮、更小，略偏向太阳一侧 */
+                    var sunSide = colors.sunX > 0.5 ? -0.22 : 0.22;
+                    g.fillStyle = 'rgba(255,255,255,' + Math.min(0.92, baseA * 1.65).toFixed(3) + ')';
+                    for (var ox3 = -1; ox3 <= 1; ox3++) {
+                        g.beginPath();
+                        g.ellipse(rx + ox3 * w + rw * sunSide * 0.3, ry - rw * 0.15,
+                                  rw * 0.5, rw * 0.17, 0, 0, Math.PI * 2);
                         g.fill();
                     }
                 }
@@ -12585,6 +12810,20 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         threeScene.add(T3.railPost);
                     })();
 
+                    /* ==================== 山地巨石实例网格 ====================
+                       群系辨识度：大山有巨石；几何按相机邻近在 rebuildRocks 填充 */
+                    (function () {
+                        var rg = new THREE.IcosahedronGeometry(1, 0);
+                        rg.setAttribute('color', new THREE.BufferAttribute(
+                            new Float32Array(rg.attributes.position.count * 3).fill(1), 3));
+                        T3.rock = new THREE.InstancedMesh(rg,
+                            new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true }),
+                            ROCK_MAX);
+                        T3.rock.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(ROCK_MAX * 3).fill(1), 3);
+                        T3.rock.frustumCulled = false; T3.rock.count = 0;
+                        threeScene.add(T3.rock);
+                    })();
+
                     /* ==================== 高速出口牌 ====================
                        绿底白字双面（一面写起点镇、一面写终点镇），合并成单网格；
                        每块牌两根立柱走实例化 */
@@ -13335,9 +13574,9 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                     coverPerm = new Uint8Array(COVER_MAX);
                 }
                 var dummy = _covDummy || (_covDummy = new THREE.Object3D());
-                /* 双圈铺设：近圈密、远圈疏——把草预先铺到 100m 外，
+                /* 双圈铺设：近圈密、远圈疏——把草预先铺到 130m 外，
                    而不是开到跟前才长出来；远圈草丛放大补偿密度 */
-                var R = 104, R2 = R * R;
+                var R = 130, R2 = R * R;
                 var R_NEAR = 44, R_NEAR2 = R_NEAR * R_NEAR;
                 var trailGrid = grassTrail.length ? buildTrailGrid() : null;
                 /* 城区人行道带内不长草：下面是硬化的路面，草会穿模出来 */
@@ -13357,7 +13596,7 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 }
                 var n = 0, maxN = COVER_MAX;
                 /* 两趟循环：[半径, 步长, 是否远圈]；远圈从近圈外沿开始铺 */
-                var passes = [[R_NEAR, 0.85, 0], [R, 2.4, 1]];
+                var passes = [[R_NEAR, 0.85, 0], [R, 2.9, 1]];
                 for (var pi = 0; pi < 2 && n < maxN; pi++) {
                 var R_p = passes[pi][0], step = passes[pi][1], farTier = passes[pi][2];
                 var Rp2 = R_p * R_p;
@@ -13674,6 +13913,25 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 }
 
                 /* ---------- 楼房门前：门阶 + 前院绿篱（社区边界） ---------- */
+                /* 点是否落在城镇硬化面上（车行道 / 人行道带 / 水面）：
+                   绿篱与门阶绝不能摆上去，否则就像图1那样长在马路上 */
+                function onTownPavement(x, z) {
+                    var t0 = getTerrainType(x, z);
+                    if (t0 === 'asphalt' || t0 === 'gravel' || t0 === 'water' || t0 === 'mud') return true;
+                    if (roadStreets) {
+                        for (var i = 0; i < roadStreets.length; i++) {
+                            var s = roadStreets[i];
+                            var qx = s.bx - s.ax, qz = s.bz - s.az;
+                            var ql2 = qx * qx + qz * qz;
+                            if (ql2 < 1) continue;
+                            var tp = ((x - s.ax) * qx + (z - s.az) * qz) / ql2;
+                            if (tp < 0) tp = 0; else if (tp > 1) tp = 1;
+                            var ex = x - (s.ax + qx * tp), ez = z - (s.az + qz * tp);
+                            if (ex * ex + ez * ez < 342) return true;   /* 18.5m 内 = 车道 + 人行道 */
+                        }
+                    }
+                    return false;
+                }
                 for (var bi = 0; bi < buildings.length && nY < TOWN_YARD_MAX; bi++) {
                     var b = buildings[bi];
                     var bdx = wrapDelta(b.x - camX), bdz = wrapDelta(b.z - camZ);
@@ -13688,7 +13946,8 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                     if (nW < TOWN_WALK_MAX) {
                         var gx = b.x + fwx * (dHalf + 2.4), gz = b.z + fwz * (dHalf + 2.4);
                         var gdx = wrapDelta(gx - camX), gdz = wrapDelta(gz - camZ);
-                        if (gdx * gdx + gdz * gdz < (R + brr) * (R + brr) && flatOK(gx, gz, 0.26)) {
+                        if (gdx * gdx + gdz * gdz < (R + brr) * (R + brr) && flatOK(gx, gz, 0.26) &&
+                            !onTownPavement(gx, gz)) {
                             var ghW = Math.min(b.w * 0.78, 11) * 0.5;
                             var gy = slabMinY(gx, gz, e, ghW, 2.6);
                             dummy.position.set(gx, gy + 0.09, gz);
@@ -13710,6 +13969,7 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                         var hdx = wrapDelta(hx - camX), hdz = wrapDelta(hzz - camZ);
                         if (hdx * hdx + hdz * hdz > (R + brr) * (R + brr)) continue;
                         if (!flatOK(hx, hzz, 0.3)) continue;
+                        if (onTownPavement(hx, hzz)) continue;      /* 不压车行道/人行道 */
                         var hy = slabMinY(hx, hzz, e, 3.25, 0.3);
                         dummy.position.set(hx, hy + 0.4, hzz);
                         dummy.rotation.set(0, e, 0);
@@ -13925,6 +14185,56 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 T3.pedLeg.visible = n > 0;
             }
 
+            /* ============================================================
+             *  山地巨石：给 mountain/hill/plateau 群系加巨石点缀（各群系
+             *  要有各群系的特征，大山也有巨石），按相机邻近实例化重建。
+             * ============================================================ */
+            var ROCK_MAX = 420, rockBX = 1e18, rockBZ = 1e18;
+            function rebuildRocks() {
+                if (!T3.rock) return;
+                var bx = Math.round(camX / 44) * 44, bz = Math.round(camZ / 44) * 44;
+                if (bx === rockBX && bz === rockBZ) return;
+                rockBX = bx; rockBZ = bz;
+                var dummy = _covDummy || (_covDummy = new THREE.Object3D());
+                var col = _col || (_col = new THREE.Color());
+                var R = 150, R2 = R * R, n = 0, step = 7;
+                var i0 = Math.floor((camX - R) / step), i1 = Math.ceil((camX + R) / step);
+                var j0 = Math.floor((camZ - R) / step), j1 = Math.ceil((camZ + R) / step);
+                for (var j = j0; j <= j1 && n < ROCK_MAX; j++) {
+                    for (var i = i0; i <= i1 && n < ROCK_MAX; i++) {
+                        var rx = i * step + (noiseHash(i * 7 + 3, j * 11 + 5) - 0.5) * step * 1.6;
+                        var rz = j * step + (noiseHash(i * 5 + 9, j * 2 + 1) - 0.5) * step * 1.6;
+                        var dx = rx - camX, dz = rz - camZ;
+                        if (dx * dx + dz * dz > R2) continue;
+                        var tt = getTerrainType(rx, rz);
+                        var nk = noiseHash(i * 13, j * 17);
+                        if (tt === 'mountain') { if (nk <= 0.30) continue; }
+                        else if (tt === 'hill') { if (nk <= 0.86) continue; }     /* 丘陵少量点缀 */
+                        else if (tt === 'plateau') { if (nk <= 0.93) continue; }  /* 高原更稀疏 */
+                        else continue;                                            /* 路面/水面/林地不放 */
+                        var hs = 1.1 + noiseHash(i * 3 + 7, j * 5 + 13) * 3.4;   /* 1.1~4.5m */
+                        var gy = getTerrainHeight(rx, rz);
+                        dummy.position.set(rx, gy + hs * 0.16, rz);
+                        dummy.rotation.set(noiseHash(i, j) * 0.7 - 0.35,
+                                           noiseHash(i + 4, j + 9) * 6.28,
+                                           noiseHash(i + 2, j + 3) * 0.7 - 0.35);
+                        dummy.scale.set(hs * (0.8 + noiseHash(i + 11, j) * 0.7),
+                                        hs * (0.55 + noiseHash(i, j + 7) * 0.5),
+                                        hs * (0.8 + noiseHash(i + 6, j + 4) * 0.7));
+                        dummy.updateMatrix();
+                        T3.rock.setMatrixAt(n, dummy.matrix);
+                        var rk = noiseHash(i * 19 + 1, j * 23 + 2);
+                        col.setRGB(0.42 + rk * 0.20, 0.40 + rk * 0.18, 0.37 + rk * 0.16);
+                        T3.rock.setColorAt(n, col);
+                        n++;
+                    }
+                }
+                T3.rock.count = n;
+                T3.rock.instanceMatrix.needsUpdate = true;
+                if (T3.rock.instanceColor) T3.rock.instanceColor.needsUpdate = true;
+                T3.rock.visible = n > 0;
+            }
+
             function updateCover(dt) {
                 if (!T3.grass || !coverN || !coverX) return;
                 var st = dt > 0 ? (dt > 0.1 ? 0.1 : dt) : 0.016;
@@ -14035,6 +14345,7 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                 rebuildTerrain();
                 animateWater(performance.now());
                 rebuildTrees();
+                rebuildRocks();
                 rebuildCover();
                 rebuildRocks();
                 rebuildTown();
@@ -14346,6 +14657,7 @@ _sgLight(0), _sgLight(1), _sgLight(2), _sgLight(3),
                             window.__loadMs = Math.round(fhNow() - FH_T0);
                             if (window.console) console.log('[load] 总耗时 ' + window.__loadMs + ' ms', JSON.stringify(fhStepLog));
                             if (fhLoadEl) fhLoadEl.classList.add('done');
+                            try { renderMenuMap(); } catch (eMap) { console.warn('菜单地图绘制失败', eMap); }
                             return;
                         }
                         var st = steps[si++];

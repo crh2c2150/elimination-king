@@ -193,6 +193,108 @@
                 }
             }
 
+            /* 路基护坡：路贴着水面时抬高路床、把紧贴路缘的水格改成砾石坡脚，
+               消除「路面直接浮在水面上」的观感（图1-①）。
+               水陆原本几乎同高（水≈0.2m、路≈0.2m），只改颜色不改高度就会
+               看起来像把沥青铺在浴缸里；这里把路床抬到水面之上并沿路网
+               扩散出引道缓坡，两端自然接回原地面。 */
+            function roadShoreEmbank() {
+                var N = ROAD_N, n = N * N;
+                var roadIdx = [];
+                for (var i0 = 0; i0 < n; i0++) if (W15d[i0] === 0) roadIdx.push(i0);
+                if (!roadIdx.length) return;
+                var raise = new Float32Array(n);     /* 路面格抬升量（分米） */
+                var tgt = new Float32Array(n);       /* 贴水格的保底抬升量 */
+                var anyWet = false;
+                for (var r = 0; r < roadIdx.length; r++) {
+                    var i = roadIdx[r];
+                    var zi = (i / N) | 0, xi = i - zi * N;
+                    var wMax = -1e9, wCnt = 0, near = 0;
+                    for (var dz = -3; dz <= 3; dz++) {
+                        var zz = zi + dz; if (zz < 0 || zz >= N) continue;
+                        for (var dx = -3; dx <= 3; dx++) {
+                            var xx = xi + dx; if (xx < 0 || xx >= N) continue;
+                            var ni = zz * N + xx;
+                            if (W15t[ni] !== 11) continue;
+                            wCnt++;
+                            if (W15h[ni] > wMax) wMax = W15h[ni];
+                            if (dx >= -1 && dx <= 1 && dz >= -1 && dz <= 1) near = 1;
+                        }
+                    }
+                    if (!near || wCnt < 4) continue;
+                    anyWet = true;
+                    /* 四周水越多抬得越高：完全被水包围的路格抬到水面 +1.4m，
+                       既离开水面又保持可驾驶的缓坡 */
+                    var k = wCnt >= 14 ? 1 : (wCnt - 4) / 10;
+                    var target = wMax + 4 + 10 * k;
+                    if (target > W15h[i]) { raise[i] = target - W15h[i]; tgt[i] = raise[i]; }
+                }
+                if (!anyWet) return;
+                /* 沿路网扩散抬升量：贴水格保底、干路格跟随邻居升高，
+                   60 轮扩散≈ 7~9 格（约 100m）的引道缓坡，坡度 ≈2~3% */
+                for (var pass = 0; pass < 60; pass++) {
+                    var changed = false;
+                    for (var r2 = 0; r2 < roadIdx.length; r2++) {
+                        var ci = roadIdx[r2];
+                        var cz = (ci / N) | 0, cx = ci - cz * N;
+                        var s = 0, k2 = 0;
+                        for (var d2z = -1; d2z <= 1; d2z++) {
+                            var z2 = cz + d2z; if (z2 < 0 || z2 >= N) continue;
+                            for (var d2x = -1; d2x <= 1; d2x++) {
+                                if (!d2x && !d2z) continue;
+                                var x2 = cx + d2x; if (x2 < 0 || x2 >= N) continue;
+                                var ni2 = z2 * N + x2;
+                                if (W15d[ni2] !== 0) continue;    /* 只沿路面扩散 */
+                                s += raise[ni2]; k2++;
+                            }
+                        }
+                        if (!k2) continue;
+                        var avg = s / k2;
+                        var nv = tgt[ci] > 0 ? (avg > tgt[ci] ? avg : tgt[ci]) : avg;
+                        if (nv > raise[ci] + 0.05) { raise[ci] = nv; changed = true; }
+                    }
+                    if (!changed) break;
+                }
+                for (var r3 = 0; r3 < roadIdx.length; r3++) {
+                    var i3 = roadIdx[r3];
+                    if (raise[i3] >= 1) W15h[i3] += raise[i3];
+                }
+                /* 路缘放坡：抬高的路床两侧 3 格内让地面跟着降下来，避免出现
+                   「路面悬空」的直立面；贴水两格改成砾石护坡 + 沙滩坡脚，
+                   水不再直接贴着沥青（图1-①）。高架跨水（桥面高出水面
+                   4.5m 以上）保持原样，仍是一座真正的桥。 */
+                var idxGravel = TERRAIN_KEYS.indexOf('gravel');
+                var idxSand = TERRAIN_KEYS.indexOf('sand');
+                for (var r4 = 0; r4 < roadIdx.length; r4++) {
+                    var i4 = roadIdx[r4];
+                    if (raise[i4] < 1) continue;
+                    var z4 = (i4 / N) | 0, x4 = i4 - z4 * N;
+                    var top = W15h[i4];                  /* 抬升后的路床高度（分米） */
+                    var step = raise[i4] / 3.5;          /* 每格允许下降量 */
+                    for (var dz4 = -3; dz4 <= 3; dz4++) {
+                        var zz4 = z4 + dz4; if (zz4 < 0 || zz4 >= N) continue;
+                        for (var dx4 = -3; dx4 <= 3; dx4++) {
+                            var adx = dx4 < 0 ? -dx4 : dx4;
+                            var adz = dz4 < 0 ? -dz4 : dz4;
+                            var dd4 = adx > adz ? adx : adz;      /* 切比雪夫距离 1..3 */
+                            if (!dd4) continue;                   /* 跳过路面自身 */
+                            var xx4 = x4 + dx4; if (xx4 < 0 || xx4 >= N) continue;
+                            var ni4 = zz4 * N + xx4;
+                            var isW4 = (W15t[ni4] === 11);
+                            /* 高架跨水：桥面高出水面 4.5m 以上时，下方水面保持原样 */
+                            if (isW4 && dd4 >= 3) continue;
+                            if (W15d[ni4] === 0 && !isW4) continue;   /* 其它路面不参与放坡 */
+                            var floorH = top - step * dd4;
+                            if (isW4) {
+                                /* 贴水两格 → 砾石护坡 + 沙滩坡脚，水不再贴着沥青 */
+                                W15t[ni4] = (dd4 === 1) ? idxGravel : idxSand;
+                            }
+                            if (floorH > W15h[ni4]) W15h[ni4] = floorH;
+                        }
+                    }
+                }
+            }
+
             /* 立交桥：两条公路干线相交处，把后生成的一条在交叉点附近平滑抬升，
                从另一条上方跨过去（只抬不降，W15h 单位为分米） */
             function roadBuildOverpasses() {
@@ -549,6 +651,7 @@
                 /* ---------- 4. 立交桥 + 桥梁 + 路面写回地形类型 ---------- */
                 roadBuildOverpasses();
                 roadBuildBridges();
+                roadShoreEmbank();
                 for (var i5 = 0; i5 < d.length; i5++) {
                     if (d[i5] === 0) W15t[i5] = 0;
                 }
