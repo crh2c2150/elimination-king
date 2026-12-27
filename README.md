@@ -1,94 +1,107 @@
-# 极限竞速 地平线六 · 淘汰之王
+# 极限竞速 地平线六 · 淘汰之王（多文件版）
 
-Forza 风格的开放世界赛车游戏，**分包版多文件交付**（首屏只需下载几 MB，音频按需加载）。
+由单文件 `淘汰之王1227.html`（42,243,310 字节，约 40.3 MiB）拆分而来。共 **20 个运行文件**（另附本说明文档），最大单文件 **6.64 MiB**（远低于 20 MiB 上限），总字节数与原文件基本一致（仅增加约 4.5 KB 的加载胶水代码与注释）。
 
-## 快速开始
+## 运行方式
 
-**方式一：直接玩（分包版，推荐）**
+- 直接双击 `index.html` 即可（`file://` 下全部功能正常，已验证）；
+- 或在本目录起静态服务器：`python3 -m http.server 8000`，再访问 `http://localhost:8000/`。
 
-打开 `web/index.html` 即可。页面会立刻显示主页，并在下方显示真实的下载进度
-（`正在加载游戏资源… 6.4 / 16.8 MB（38%）`），不再长时间卡在「正在生成开放世界」。
-
-```
-web/
-├── index.html        页面外壳 + 分包脚本 + 下载进度
-├── js/peerjs.js      WebRTC 对等连接
-├── js/three.js       three.js 渲染引擎
-├── js/game.js        全部游戏逻辑
-├── data/t1.js ~ t6.js   地形高度 / 地表 / 河流 / 道路 / 群系 / 精细（gzip，逐片下载）
-├── data/tex1.js ~ tex6.js  地表 / 车漆 / 建筑 / 物件 / 植被 / 细节贴图
-├── audio.js          音频索引（几 KB）
-└── audio/*.mp3       真实音频，进入游戏后按需下载
-```
-
-仓库根目录的 `index.html` 会自动跳转到 `web/index.html`。
-
-**方式二：单文件版（离线双击即玩）**
-
-`淘汰之王.html`（约 41 MB，全部内联），双击用 Chrome / Edge 打开。
-
-**方式三：从源码构建**
-
-```bash
-python3 build.py            # 同时产出 淘汰之王.html 与 web/
-python3 build.py --update   # 改过 src/ 或 assets/ 后重建并更新 MD5
-python3 build.py --no-web   # 只产出单文件版
-```
-
-脚本会用 MD5 校验合并结果与官方成品逐字节一致。
-
-## 游戏模式
-
-| 模式 | 说明 |
-| --- | --- |
-| 自由漫游 | 无目标开放驾驶，昼夜可调 |
-| 淘汰之王 | 缩圈生存，圈外持续掉血 |
-| 排位赛 | 计时挑战，成绩写入本地排行榜 |
-| P2P 联机 | 基于 PeerJS 的点对点房间，主机先连再选模式，客户端自动寻房，支持 1v1 单挑竞速与房间内文字聊天 |
-| 关卡挑战 | 100 关战役与四种挑战，任务进度本地存档、断点续关 |
-| 车辆涂装 | 车身喷漆与车包切换 |
-| 昼夜调节 | 实时光照与天空渐变 |
-| 自定义键位 | 键盘改键，触屏设备另有虚拟方向盘与踏板 |
+> 如果拿到的是两个压缩包（`淘汰之王-程序与数据.zip` 11.63 MiB、`淘汰之王-音频.zip` 16.98 MiB，均为标准 zip、各自 ≤ 20 MiB），把两个包**解压到同一个目录**即可合并成完整的 `淘汰之王/` 文件夹。
 
 ## 目录结构
 
 ```
-淘汰之王-github/
-├── 淘汰之王.html          # 构建产物，单文件成品，可直接游玩（41 MB）
-├── build.py               # 合并 src/ + assets/ 并做 MD5 校验
-├── MANIFEST.txt           # 分片顺序清单（与 build.py 中的 SEGMENTS 一致）
-├── src/                   # 全部源码，按拼接顺序编号
-│   ├── 00_head.html       # 页面结构与样式
-│   ├── 10_peerjs.js       # P2P 联机依赖
-│   ├── 20_three.min.js    # three.js r128
-│   ├── 30_game_head.js    # 游戏入口
-│   ├── 40_texture_util.js # 贴图解码与纹理工具
-│   ├── 50_audio_loader.js # 音频解码
-│   └── 60_game_tail.js    # 渲染器、物理、主循环
-└── assets/                # 内嵌素材，构建时逐字节拼回
-    ├── textures*.b64      # 63 张 webp 贴图（base64）
-    ├── bgm*.b64 / sfx*.b64# 背景音乐与音效（MP3 base64）
-    └── w15_*.b64 / w17_*.b64  # 地形高度、群系、道路、细节数据（RLE + gzip base64）
+淘汰之王/
+├── README.md                      本说明文档
+├── index.html                     页面骨架（HTML 标记 + 按顺序引用 CSS/JS 资源）
+├── css/
+│   ├── main.css                   主样式（原第 1 个 <style>）
+│   └── boot.css                   加载页/引导样式（原第 2 个 <style>）
+├── js/
+│   ├── software-3d-mode.js        强制纯软件 3D 光栅模式（必须最先执行，原放在 <body> 顶部）
+│   ├── boot.js                    加载进度与进度条小游戏（window.BootLoader）
+│   ├── season.js                  首页「当前季节」文案
+│   ├── vendor/
+│   │   ├── peerjs.min.js          PeerJS（P2P 联机/语音）
+│   │   └── three.min.js           Three.js r128
+│   ├── data/
+│   │   ├── textures/
+│   │   │   ├── terrain.js         地表与基础材质贴图 15 张（原 TEX_B64）
+│   │   │   ├── vehicle.js         车漆/碳纤维/污渍 + 车模细节贴图 11 张（原 TEX_B64_CAR / TEX_B64_MODEL）
+│   │   │   └── extra.js           扩展贴图 37 张（原 TEX_B64_EXTRA / EXTRA2 / EXTRA3）
+│   │   └── world/
+│   │       ├── terrain-grid.js    1376×1376 地形格网 6 通道（原 W15_N/H/T/R/M/K）
+│   │       └── biome-grid.js      800×800 群系/光照采样格网（原 W17_N / W17_HZ）
+│   └── game.js                    游戏主逻辑（原主 <script>，单个 'use strict' IIFE）
+└── audio/
+    ├── manifest.js                音频清单 window.__FH_AUDIO（63 项：id → 分组/键名/数据块 id）
+    ├── bgm-core-a.js              核心 BGM：menu / day / night
+    ├── bgm-core-b.js              核心 BGM：race / chase / winter
+    ├── bgm-world-a.js             场景 BGM：alpine / azure / carnival / coast / garage
+    ├── bgm-world-b.js             场景 BGM：jungle / midnight / neon / rally / summit
+    └── sfx.js                     全部音效 SFX（24 个基础音效 + 23 个扩展音效）
 ```
 
-`src/` 里只有 1.27 MB 代码，改玩法、调画质只需要动这几个文件；`assets/` 是逐字节原样的素材，保证构建结果与成品零差异。
+### 文件大小一览
 
-## 技术要点
+| 文件 | 字节数 | 大小 |
+| --- | ---: | ---: |
+| index.html | 63,267 | 61.8 KiB |
+| css/main.css | 114,268 | 111.6 KiB |
+| css/boot.css | 4,894 | 4.8 KiB |
+| js/software-3d-mode.js | 472 | 472 B |
+| js/boot.js | 7,819 | 7.6 KiB |
+| js/season.js | 709 | 709 B |
+| js/vendor/peerjs.min.js | 92,834 | 90.7 KiB |
+| js/vendor/three.min.js | 603,353 | 589.2 KiB |
+| js/data/textures/terrain.js | 5,759,359 | 5.49 MiB |
+| js/data/textures/vehicle.js | 2,328,573 | 2.22 MiB |
+| js/data/textures/extra.js | 2,876,478 | 2.74 MiB |
+| js/data/world/terrain-grid.js | 1,764,231 | 1.68 MiB |
+| js/data/world/biome-grid.js | 2,638,173 | 2.52 MiB |
+| js/game.js | 1,660,585 | 1.58 MiB |
+| audio/manifest.js | 1,852 | 1.8 KiB |
+| audio/bgm-core-a.js | 6,961,148 | 6.64 MiB |
+| audio/bgm-core-b.js | 6,833,535 | 6.52 MiB |
+| audio/bgm-world-a.js | 4,575,713 | 4.36 MiB |
+| audio/bgm-world-b.js | 4,532,800 | 4.32 MiB |
+| audio/sfx.js | 1,427,785 | 1.36 MiB |
 
-- **自研软件光栅器**：不依赖 WebGL，`Uint32Array` 像素缓冲 + 扫描线三角形光栅化 + 重心坐标裁剪 + 逐像素透视校正纹理与雾效，任何环境都能跑。
-- **自适应分辨率**：按帧率动态调节渲染倍率（`PERF_MIN` ~ `PERF_MAX`），掉帧时自动降采样保流畅，机器强则自动拉高清晰度。
-- **MIP 纹理链**：按屏幕像素密度逐级降采样，远距离不闪烁、近距离不糊。
-- **体积优化**：音频 MP3 128k、贴图 webp ≤1024、地形数据 RLE + gzip 编码，整包从 199 MB 压到 41 MB，仍低于 GitHub 单文件 100 MB 上限；`python3 build.py --update --web` 另出部署分包（主页面 17 MB，音频外置按需加载）。
+## 加载顺序（与原单文件执行顺序一致）
 
-## 依赖与致谢
+1. `css/main.css` → `css/boot.css`
+2. `js/software-3d-mode.js`（在 `<body>` 开头，先于任何 WebGL 上下文创建）
+3. 引导页 DOM → `js/boot.js`
+4. 家园页 DOM → `js/season.js`（紧跟 `#fh-season-name` 之后）
+5. `js/vendor/peerjs.min.js` → `js/vendor/three.min.js`
+6. `audio/manifest.js` → 5 个音频数据包
+7. 5 个资源数据脚本（3 个贴图包 + 2 个世界数据包）
+8. `js/game.js`
 
-- [three.js](https://github.com/mrdoob/three.js) r128（场景图与数学库，渲染走本项目自研软光栅）
-- [PeerJS](https://peerjs.com/)（WebRTC 点对点联机）
+## 拆分时做的接入改造（仅 3 处，数据本身逐字节未改）
 
-## 校验
+1. **贴图**：原主脚本里 6 行 `var TEX_B64* = {...}` 改为从 `window.FH_DATA.textures.*` 读取后再按原顺序合并回 `TEX_B64`，后续代码无需改动。
+2. **世界数据**：原 `W15_N/H/T/R/M/K`、`W17_N/HZ` 8 个声明改为从 `window.FH_DATA.world.*` 读取（键名与原变量一一对应）。
+3. **音频**：`ensureAudioB64()` 读取 `fh-a-N` 数据时，除原有 `<script type="text/plain">` 节点外，新增从 `window.__FH_AUDIO_DATA` 读取（音频包脚本写入）；`window.__FH_AUDIO` 清单原样保留。
 
-```bash
-python3 build.py
-# 合并完成：41.50 MB，MD5 = 0d026542f04dd365af9edb2302b2d29d
-# 校验通过 ✓ 已生成 淘汰之王.html（可直接双击游玩）
-```
+### 为什么音频与贴图仍是「base64 的 JS 数据包」而不是 .mp3 / .webp 文件
+
+- 音频：游戏用 `fetch(dataURI) → decodeAudioData` 解码。一旦换成二进制 `.mp3` 文件，`fetch('audio/xx.mp3')` 在 `file://` 下会被浏览器 CORS 策略拦截，双击打开就没有声音；保持 data URI 才能同时兼容 `file://` 与 HTTP。
+- 贴图：贴图会被绘制进 WebGL 纹理 / Canvas pattern，`file://` 下的外链图片会污染画布导致 `SecurityError`；data URI 则不受影响。
+
+因此按「用途」拆成数据包（每个 ≤ 6.64 MiB），既满足单文件 ≤ 20 MiB，又不牺牲直接打开的可玩性。
+
+### 为什么 js/game.js 保持单文件
+
+主脚本是一个约 1.66 MB、2.8 万行的 `'use strict'` IIFE，上万个函数/状态通过闭包互相引用（PlusWorld、PlusSocial、PlusModes、排位、双人、软光栅与 Three.js 渲染管线等）。把它们改成独立模块需要重写共享作用域为显式命名空间，改动面极大、回归风险高；在总大小中它只占 ~4%，因此保持单文件，只把内嵌资产拆出。
+
+## 校验记录
+
+- `node --check`：全部 17 个 JS 文件语法通过。
+- 数据一致性（逐字符串 SHA 比对，全部 `identical=True`）：63 个音频 data URI、6 组贴图对象（共 63 张）、6 个 W15 通道 + W17_HZ。
+- 无头 Chromium（1366×800，`file://`）对比原版：
+  - 加载步骤耗时 4.43 s（原版 4.32 s），控制台 0 错误；
+  - 首页与对局截图平均像素差 < 0.7/255（仅动画帧差异）；
+  - 点击「淘汰之王」后正常进入空降入场界面，`BGM_B64` 16 项、`SFX_B64` 45 项，与原版一致；
+  - 同一目录用 `python3 -m http.server` 以 HTTP 方式加载同样 0 错误通过。
